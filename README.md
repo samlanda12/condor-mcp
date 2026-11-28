@@ -169,7 +169,7 @@ Other clients take the same command and args in their own config format. Put any
 
 ## Tools
 
-`job_details`, `job_history` and `job_output` also cover jobs that have left the queue.
+`job_details` and `job_output` also cover jobs that have left the queue.
 The other job tools only see jobs still in it.
 
 | Tool | What it does |
@@ -179,7 +179,7 @@ The other job tools only see jobs still in it.
 | `hold_reasons(owner="me")` | Every held job with its hold message, the hold code and what it means, and a count per code. |
 | `job_history(owner="me", cluster_id=None, limit=20)` | Jobs that have left the queue, newest first: exit code or remove reason, wall time, memory and disk used vs requested, and the machine. The schedd history drops its oldest jobs as it fills. |
 | `job_output(cluster_id, proc_id=0, which="stdout", tail_lines=50)` | The last lines of a job's stdout, stderr, or event log (`which="log"`), queued or finished. With file transfer, stdout and stderr only arrive when the job ends; until then it points you to the log. Only reads the configured user's jobs, up to 64 KB. |
-| `pool_status(detail=False)` | Machines, slots by state, CPU, memory and GPU totals and free amounts, GPUs by model, and the largest free CPU block. Per schedd: running, idle and held jobs, whether it is at its `MaxJobsRunning` cap, and its load (ok, busy, strained or overloaded, at duty cycles of 0.50, 0.80 and 0.95). `detail=True` adds a row per slot. |
+| `pool_status(detail=False)` | Machines, slots by state, CPU, memory and GPU totals and free amounts, GPUs by model, and the largest free CPU block. Per schedd: running, idle and held jobs, whether it is at its `MaxJobsRunning` cap, and its load (ok below a duty cycle of 0.50, busy from 0.50, strained from 0.80, overloaded from 0.95). `detail=True` adds a row per slot. |
 | `user_priority(owner="me")` | Fair-share standing from the negotiator: effective priority (lower runs first), the real priority and factor behind it, CPUs in use, usage hours, the user's idle, running and held jobs, and their rank among users with idle jobs. A user with no usage yet ranks best. One row per accounting group with queued jobs; `owner="all"` lists every user with queued jobs. Cached for up to five minutes. |
 | `why_idle(cluster_id, proc_id=0)` | Why an idle job hasn't started, along the lines of `condor_q -better-analyze`. It leads with the likely cause, then shows how many slots meet the requirements, would accept the job, and could start it now; how many slots each requirement clause rules out; the request vs the largest slot; free GPUs stranded on machines with no CPU or memory left; whether the schedd is capped or overloaded; and the user's fair-share rank. A held, running or finished job gets a short answer. Scheduler-universe (DAGMan), local and grid jobs never use a slot, so it explains what they wait on instead. Reads every slot that passes `CONDOR_MCP_SLOT_CONSTRAINT`. |
 | `draft_submit(executable, arguments="", input_files=None, cpus=1, memory_mb=1024, gpus=0, queue=1, extra=None, ...)` | Builds a submit file and checks it with `condor_submit -dry-run` and against the pool's slots. Warns about a missing executable or input, a typo in `extra`, or a request no slot can fit. Queues nothing. |
@@ -190,9 +190,9 @@ The other job tools only see jobs still in it.
 
 ### Read-only and write tools
 
-The first nine tools are read-only. `draft_submit` contacts no schedd and leaves nothing
-behind. The last four change the queue and are marked non-read-only in their MCP
-annotations, so clients can ask the user before calling them.
+All tools except `submit_job`, `hold_job`, `release_job` and `remove_job` are read-only.
+`draft_submit` contacts no schedd and leaves nothing behind. Those four change the queue
+and are marked non-read-only in their MCP annotations, so clients can ask the user before calling them.
 
 `submit_job` queues jobs as the user the server runs as. Because some submit syntax can
 run commands at submit time, it refuses:
@@ -219,7 +219,7 @@ read once at startup, and an empty value is the same as unset.
 | `CONDOR_MCP_COLLECTOR` | from the HTCondor config | Collector to talk to, as `host[:port]`. |
 | `CONDOR_MCP_SCHEDDS` | local schedd | Schedds to query, comma-separated. Results are tagged with the schedd name; `submit_job` uses the first. |
 | `CONDOR_MCP_USER` | the user running the server | Who `owner="me"` refers to. |
-| `CONDOR_MCP_SLOT_CONSTRAINT` | `True` | Only slots matching this ClassAd expression count in `pool_status`. |
+| `CONDOR_MCP_SLOT_CONSTRAINT` | `True` | Only slots matching this ClassAd expression count in `pool_status`, `why_idle` and the `draft_submit` slot check. |
 | `CONDOR_MCP_JOB_ATTRS` | none | Extra job attributes to return, comma-separated. |
 | `CONDOR_MCP_SLOT_ATTRS` | none | Extra slot attributes to return from `pool_status(detail=True)`, comma-separated. |
 | `CONDOR_MCP_CALL_LOG` | off | File that logs every tool call. Handy during a demo. |
