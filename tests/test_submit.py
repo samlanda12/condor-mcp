@@ -283,6 +283,11 @@ async def test_submit_refuses_missing_initialdir():
             "executable = /bin/sleep\nqueue item from (\n    )\n"
             "    queue item from touch /tmp/condor-mcp-should-not-exist |\n)\n"
         ),
+        # Comment lines do not continue, so the next line is still a statement.
+        "executable = /bin/sleep\n# note \\\ninclude command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\nqueue 1\n# note \\\nqueue item from touch /tmp/condor-mcp-should-not-exist |\n",
+        "executable = /bin/sleep\n@include command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\ninclude\x0bcommand : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
     ],
 )
 async def test_submit_refuses_command_statements(text):

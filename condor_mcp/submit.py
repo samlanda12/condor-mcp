@@ -148,17 +148,23 @@ def parse(text: str) -> str | None:
 def runs_commands(text: str) -> str | None:
     """Why the text is refused, or None. include lines and queue ... | statements
     make condor_submit read files or run commands as the server's user. Runs
-    before any parse, since htcondor.Submit() itself processes include lines."""
-    statements: list[str] = []
-    for raw in CONTINUATION.sub("", text).splitlines():
-        line = raw.strip()
-        head = line.lower()
-        if re.match(r"include[\s:]", head):
-            return f"{line!r}: include lines are not accepted, since they read files or run commands at submit time."
-        if re.match(r"queue\b", head):
-            statements.append(line)
-    if len(statements) > 1:  # the parser reports only the first
-        return f"{statements[1]!r}: a second queue statement is not accepted, since only the first is checked."
+    before any parse, since htcondor.Submit() itself processes include lines.
+    Each line is checked as written and with continuations joined, because a
+    comment line ending in a backslash does not continue onto the next line."""
+    for view in (text, CONTINUATION.sub("", text)):
+        statements: list[str] = []
+        # Not str.splitlines(): HTCondor ends lines only at \n and \r, so \x0b and the like are blanks to it.
+        for raw in re.split(r"[\r\n]", view):
+            line = raw.strip()
+            head = line.lower().removeprefix("@")
+            if re.match(r"include(\s|:|$)", head):
+                return (
+                    f"{line!r}: include lines are not accepted, since they read files or run commands at submit time."
+                )
+            if re.match(r"queue\b", head):
+                statements.append(line)
+        if len(statements) > 1:  # the parser reports only the first
+            return f"{statements[1]!r}: a second queue statement is not accepted, since only the first is checked."
     try:
         args = htcondor.Submit(text).getQArgs().strip()
     except (ValueError, htcondor.HTCondorException):
