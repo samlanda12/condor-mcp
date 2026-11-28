@@ -7,6 +7,7 @@ import getpass
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import htcondor2 as htcondor
 import pytest
@@ -283,9 +284,22 @@ async def test_submit_refuses_missing_initialdir():
             "executable = /bin/sleep\nqueue item from (\n    )\n"
             "    queue item from touch /tmp/condor-mcp-should-not-exist |\n)\n"
         ),
+        # Comment lines do not continue, so the next line is still a statement.
+        "executable = /bin/sleep\n# note \\\ninclude command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\nqueue 1\n# note \\\nqueue item from touch /tmp/condor-mcp-should-not-exist |\n",
+        "executable = /bin/sleep\n# note \\\nincl\\\nude command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\nqueue 1\n# note \\\nque\\\nue item from touch /tmp/condor-mcp-should-not-exist |\n",
+        "executable = /bin/sleep\n@include command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\ninclude\x0bcommand : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        # \x1f and \xa0 are not blanks to HTCondor, so the backslash before them does not continue.
+        "executable = /bin/sleep\nx=1\\\x1f\nincl\\\nude command : touch /tmp/condor-mcp-should-not-exist |\nqueue 1\n",
+        "executable = /bin/sleep\nqueue 1\nx=1\\\xa0\nque\\\nue item from touch /tmp/condor-mcp-should-not-exist |\n",
+        # A comment inside a continued statement leaves its last character: this is a first queue.
+        "executable = /bin/sleep\nqueu\\\n# e\nqueue item from touch /tmp/condor-mcp-should-not-exist |\n",
     ],
 )
 async def test_submit_refuses_command_statements(text):
+    Path("/tmp/condor-mcp-should-not-exist").unlink(missing_ok=True)  # so one leak fails one case, not all after it
     with pytest.raises(ToolError, match="not accepted"):
         await call("submit_job", submit_text=text)
     assert not os.path.exists("/tmp/condor-mcp-should-not-exist")
