@@ -26,8 +26,6 @@ from condor_mcp.classads import get
 ITEM = "$(item)"
 # A submit command or a +Attribute. See compose() for why keys are restricted.
 COMMAND = re.compile(r"\+?[A-Za-z_][A-Za-z0-9_.]*")
-# condor_submit joins a line ending in a backslash (trailing blanks allowed) with the next, keyword included.
-CONTINUATION = re.compile(r"\\\s*\n\s*")
 
 
 def _multiline(value: str) -> bool:
@@ -145,16 +143,44 @@ def parse(text: str) -> str | None:
     return None
 
 
+def _statements(text: str) -> list[str]:
+    """The text's lines joined the way condor_submit joins them. A line ending in
+    a backslash (trailing blanks allowed) continues onto the next, keyword
+    included. A comment line that starts a statement stands alone, backslash or
+    not; one inside a continued statement is dropped, and the statement goes on
+    only if the comment ends in a backslash too. Leading blanks of a continuation
+    line are dropped here, which can only join more than condor_submit does."""
+    statements: list[str] = []
+    current: str | None = None
+    for raw in text.split("\n"):  # a bare \r does not end a line; \r\n does
+        line = raw.strip()
+        more = line.endswith("\\")
+        if line.startswith("#"):
+            if current is None:
+                statements.append(line)
+            elif not more:
+                statements.append(current)
+                current = None
+            continue
+        current = (current or "") + (line[:-1] if more else line)
+        if not more:
+            statements.append(current)
+            current = None
+    if current is not None:
+        statements.append(current)
+    return statements
+
+
 def runs_commands(text: str) -> str | None:
     """Why the text is refused, or None. include lines and queue ... | statements
     make condor_submit read files or run commands as the server's user. Runs
     before any parse, since htcondor.Submit() itself processes include lines.
-    Each line is checked as written and with continuations joined, because a
-    comment line ending in a backslash does not continue onto the next line."""
-    for view in (text, CONTINUATION.sub("", text)):
+    Lines are checked both as written and as condor_submit joins them, so a
+    mistake in either view still leaves the other."""
+    # Not str.splitlines(): it also splits on \x0b and the like, which are blanks to HTCondor.
+    for view in (re.split(r"[\r\n]", text), _statements(text)):
         statements: list[str] = []
-        # Not str.splitlines(): HTCondor ends lines only at \n and \r, so \x0b and the like are blanks to it.
-        for raw in re.split(r"[\r\n]", view):
+        for raw in view:
             line = raw.strip()
             head = line.lower().removeprefix("@")
             if re.match(r"include(\s|:|$)", head):
