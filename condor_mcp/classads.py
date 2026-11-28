@@ -1,8 +1,8 @@
 """Translate ClassAds into the plain dicts the model sees.
 
 The hold-code table lives here too; status names come from htcondor2's JobStatus
-enum. Both are translated to words, but the numeric code is always kept in the
-output so nothing is lost.
+enum. Hold rows give the numeric code next to its meaning. A status is given only
+as its name, or as unknown(code) for a code the enum lacks.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ HOLD_CODES = {
 OUTPUT_FILES = {"stdout": ("Out", "output"), "stderr": ("Err", "error"), "log": ("UserLog", "log")}
 OUTPUT_ATTRS = {kind: attr for kind, (attr, _) in OUTPUT_FILES.items()}
 
-# The projections are grouped by meaning, one group per line
+# One line per group of related attributes; fmt: off stops ruff from reflowing them
 # fmt: off
 # Attributes we ask the schedd for when describing one job in full
 JOB_PROJECTION = [

@@ -64,7 +64,7 @@ class _PriorityTable(NamedTuple):
     jobs: dict[str, Counter[str]]  # idle, running and held jobs by submitter name
     competing: set[str]  # submitters with idle jobs, the ones waiting for slots
     read_at: float
-    warning: str | None  # the negotiator did not answer, so the records are older
+    warning: str | None  # set when the negotiator did not answer and the records are from an earlier read
 
 
 def priority_table() -> _PriorityTable:

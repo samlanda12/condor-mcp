@@ -1,7 +1,7 @@
 # Example session
 
-This is the full flow, from diagnosing stuck jobs through drafting, submitting, holding,
-releasing, and removing. It ran in Claude Code on a one-machine
+The full flow: diagnosing stuck jobs, then drafting and submitting one, then holding,
+releasing, and removing jobs. It ran in Claude Code on a one-machine
 [htcondor/mini](https://hub.docker.com/r/htcondor/mini) dev pool, with a few jobs queued
 ahead of time: one running, one that will never match because it asks for 128 GB on a
 32 GB machine, and one on hold because its input file doesn't exist. Any MCP client
@@ -58,7 +58,7 @@ The user asks why a job isn't running:
 
 ## Drafting a job
 
-`draft_submit` writes the submit file and checks it against the pool without queuing
+`draft_submit` builds a submit file and checks it against the pool without queuing
 anything. The user asks for a GPU, which this pool doesn't have:
 
 <img src="images/screenshot-draft-job.png" width="720" alt="A drafted submit file with a warning that no slot has a GPU">
@@ -192,10 +192,10 @@ Once approved, the job queues and starts right away:
 
 ## Holding, releasing, and removing
 
-This part is from a later session with the queue staged again: train.py is now job
-249.0, and analyze.py, resubmitted from the draft above, is job 250.0 and running. The
-user pauses it to fix its input and then lets it run again. Both `hold_job` and
-`release_job` ask before acting, and each records a reason on the job:
+This part is from a later session with the queue set up again. train.py is now job
+249.0, and analyze.py (resubmitted from the draft above) is job 250.0, running. The user
+pauses it to fix its input, then lets it run again. Claude Code asks before both
+`hold_job` and `release_job`, and each records a reason on the job:
 
 <img src="images/screenshot-hold-release.png" width="720" alt="Claude Code holding job 250.0 and then releasing it">
 
@@ -240,10 +240,9 @@ user pauses it to fix its input and then lets it run again. Both `hold_job` and
 
 </details>
 
-The 128 GB train.py job will never fit on this pool, so the user has it removed. There is
-no undo, so `remove_job` takes a `proc_id` or an explicit `all_procs=True` rather than
-acting on a whole cluster by default, and the approval prompt names the job it is about
-to drop:
+The 128 GB train.py job will never fit on this pool, so the user removes it. Removal
+can't be undone, so `remove_job` needs a `proc_id` or `all_procs=True` and never defaults
+to the whole cluster. The approval prompt names the job:
 
 <img src="images/screenshot-remove-prompt.png" width="720" alt="The permission prompt before remove_job on job 249.0">
 

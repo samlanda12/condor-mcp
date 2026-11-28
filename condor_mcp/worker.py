@@ -28,7 +28,7 @@ from typing import Any
 import classad2 as classad
 import htcondor2 as htcondor
 
-# How long after its deadline a child in a call kills itself, if the server has not
+# Seconds past a call's deadline at which the child kills itself, if the server hasn't already
 CHILD_GRACE = 5
 # Idle children kept for reuse; more are stopped once their call ends
 MAX_IDLE = 4

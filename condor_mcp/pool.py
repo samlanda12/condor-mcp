@@ -244,13 +244,13 @@ def find_job(cluster_id: int, proc_id: int, projection: list[str]) -> FoundJob |
     Returns None if neither has it. Cluster IDs are only unique within one schedd, so an
     ID found on more than one is refused rather than guessed. The exception is a queued
     job and a history hit on another schedd that left the queue before the queued job was
-    submitted: that is an older job that reused the ID, so the queued job wins. Once a
-    queue has the job, only the other schedds' histories are read, only back that far, and
-    not at all with a single schedd.
+    submitted: that is an older job that reused the ID, so the queued job wins. When exactly
+    one queue has the job, only the other schedds' histories are read, and only back to when
+    the queued job was submitted. With a single schedd, no history is read.
 
-    A schedd that cannot be read does not fail the lookup of a queued job: it comes back
-    with a warning that the ID could not be checked there. A job in no queue that answered
-    fails instead, since the job may be on the schedd that did not."""
+    If a schedd cannot be read, a queued job is still returned, with a warning that the
+    ID could not be checked there. If no schedd that answered has the job queued, the
+    unreadable schedd fails the lookup, since the job may be there."""
     constraint = f"ClusterId == {cluster_id} && ProcId == {proc_id}"
     projection = [*projection, "QDate"] if projection else []  # an empty projection is the whole ad
     in_queues, failed = query_jobs(constraint, projection, 1)

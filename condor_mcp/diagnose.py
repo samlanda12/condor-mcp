@@ -130,7 +130,7 @@ def match(job: classad.ClassAd, slots: list[classad.ClassAd]) -> dict[str, Any]:
     if requirements is not None:
         try:
             parts = [classad.ExprTree(clause) for clause in split_clauses(str(requirements))]
-        except classad.ClassAdException:  # a split the scanner got wrong: judge the whole
+        except classad.ClassAdException:  # split_clauses cut it wrong: use the whole expression
             parts = [requirements]
         for part in parts:
             probe = _with_requirements(job, part)
@@ -190,8 +190,9 @@ SCHEDD_STARTS = {
 
 
 def universe_reasons(job: classad.ClassAd, schedd: classad.ClassAd | None) -> list[str] | None:
-    """Why an idle job in a universe no slot runs has not started, or None for a job the
-    negotiator matches. schedd is the job's schedd ad, None if it could not be read."""
+    """Why an idle job has not started when its universe never runs on a slot, or None for
+    a job the negotiator matches to slots. schedd is the job's schedd ad, None if it could
+    not be read."""
     universe = get(job, "JobUniverse")
     if universe == GRID:
         resource, remote = get(job, "GridResource"), get(job, "GridJobStatus")

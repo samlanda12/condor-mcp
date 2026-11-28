@@ -107,8 +107,9 @@ def compose(
 
 
 def check_files(executable: str, input_files: list[str], queue: int | list[str], workdir: Path) -> list[str]:
-    """Checks condor_submit skips: workdir, the executable bit, and input files
-    (a missing one puts the job on hold with code 13 at transfer time)."""
+    """The checks condor_submit leaves out: that workdir exists, that the executable exists
+    and has its executable bit, and that the input files exist (a missing one puts the job on
+    hold with code 13 at transfer time)."""
     warnings: list[str] = []
     if not workdir.is_dir():
         warnings.append(
