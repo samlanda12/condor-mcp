@@ -106,7 +106,7 @@ def _act(
             f"{getpass.getuser()}; only the job's owner or a queue superuser can change it."
         )
     after = {classads.job_id(ad): ad for ad in pool.query_schedd(name, schedd, constraint, _ACT_PROJECTION)}
-    # Only a remove can take credit for a job that is gone
+    # A job gone after a remove was removed; gone after a hold or release, it left on its own
     gone = "removed" if action == htcondor.JobAction.Remove else "left the queue"
     rows = []
     for jid, old in before.items():
@@ -138,7 +138,7 @@ def hold_job(
 ) -> dict[str, Any]:
     """Put a job on hold: a running job is stopped and an idle one stops waiting,
     and it stays in the queue until released. Use this to pause a job or to stop
-    one that is running wrongly without losing it. Acts on every job in the
+    a misbehaving one without losing it. Acts on every job in the
     cluster unless proc_id is given, and only on jobs the configured user owns.
     Returns each job's status before and after; a job that was already held is
     left alone and reported."""

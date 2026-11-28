@@ -47,17 +47,19 @@ def why_idle(
 ) -> dict[str, Any]:
     """Explain why an idle job has not started, as condor_q -better-analyze does. The
     job is matched against every slot the server's slot filter lets through, both at
-    full size and as each slot is now. reasons gives the likely causes in plain words,
-    most likely first. The details: how many slots meet the job's requirements, how many
-    of those accept it (their START policy and resource limits), how many could start it
-    now; how many slots each requirement clause rules out; what the job asks for against
-    the largest slot; GPUs that fit but sit on machines with too few CPUs or too little
-    memory left; whether the job's schedd is at its MaxJobsRunning cap or overloaded;
-    and the job's user's place in the fair-share order, from user_priority. For a job
-    that is not idle it says what state the job is in instead. Scheduler-universe
-    (DAGMan), local-universe and grid-universe jobs never go to a slot, so for those it
-    gives only the reasons that apply: the schedd's policy for starting them on the
-    submit host, or the remote system a grid job waits on."""
+    full size and as each slot is now. reasons lists the likely causes in plain words,
+    most likely first. The rest of the result has the details:
+    - how many slots meet the job's requirements, how many of those accept it (their
+      START policy and resource limits), and how many could start it now
+    - how many slots each requirement clause rules out
+    - what the job asks for against the largest slot
+    - GPUs that fit but sit on machines with too few CPUs or too little memory left
+    - whether the job's schedd is at its MaxJobsRunning cap or overloaded
+    - the user's place in the fair-share order, as user_priority reports it
+    For a job that is not idle, it says what state the job is in instead.
+    Scheduler-universe (DAGMan), local-universe and grid-universe jobs never go to a
+    slot, so for those it only explains what they wait on: the schedd's policy for
+    starting them on the submit host, or the remote system a grid job was sent to."""
     log.info("why_idle %d.%d", cluster_id, proc_id)
     found = require_job(cluster_id, proc_id, [])  # the whole ad: a slot's START may read any attribute
     job = found.ad

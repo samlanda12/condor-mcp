@@ -170,7 +170,7 @@ def job_history(
 
 
 OutputKind = Literal["stdout", "stderr", "log"]
-# The most of a file job_output returns, however many lines were asked for
+# Cap on what job_output returns from a file, whatever tail_lines asks for
 MAX_OUTPUT_BYTES = 64 * 1024
 
 

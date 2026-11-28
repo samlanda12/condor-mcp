@@ -19,17 +19,18 @@ def pool_status(
     detail: Annotated[bool, Field(description="Also return one row per slot.")] = False,
 ) -> dict[str, Any]:
     """Report the pool's capacity from the collector: machines, slots by state,
-    CPUs, memory and GPUs in total and currently available, GPUs by model where
-    the pool reports one, and the largest block of free CPUs on any one machine.
-    Also the health of each schedd the server uses: its recent duty cycle with a load
-    name (ok below 0.50, busy, strained from 0.80, overloaded from 0.95, when it is slow
-    to start jobs and answer queries), its running, idle and held jobs, and its
-    MaxJobsRunning cap, past which none of its jobs start.
-    Use this for "is the cluster busy" or "are there free GPUs"; for why one job is
-    still idle, use why_idle. Slot counts include dynamic slots, so a machine with a
-    partitionable slot shows one unclaimed slot holding its spare resources plus
-    one claimed slot per running job. Which slots count is set by the server's
-    slot filter."""
+    total and available CPUs, memory and GPUs, GPUs by model where the pool
+    reports one, and the largest block of free CPUs on any one machine.
+    For each schedd the server uses: its running, idle and held jobs, its
+    MaxJobsRunning cap (past which none of its jobs start), and its recent duty
+    cycle with a load name: ok below 0.50, busy from 0.50, strained from 0.80,
+    overloaded from 0.95. An overloaded schedd is slow to start jobs and to
+    answer queries.
+    Use this for "is the cluster busy" or "are there free GPUs"; use why_idle for
+    why one job is still idle. Slot counts include dynamic slots, so a machine
+    with a partitionable slot shows one unclaimed slot holding its spare
+    resources plus one claimed slot per running job. The server's slot filter
+    decides which slots count."""
     log.info("pool_status detail=%s", detail)
     projection = classads.SLOT_PROJECTION + [a for a in pool.settings.slot_attrs if a not in classads.SLOT_PROJECTION]
     ads = pool.query_slots(projection)
@@ -108,20 +109,21 @@ def _group_submitters(constraint: str) -> tuple[set[str], list[str]]:
 def user_priority(owner: Annotated[str, OwnerField] = "me") -> dict[str, Any]:
     """Report fair-share priority from the negotiator. When more jobs wait than slots
     are free, the negotiator offers slots to users in order of effective priority,
-    lowest (best) first. A user's priority worsens with their recent usage, which decays
-    with a half-life (a day by default), times a per-user factor that admins set.
+    lowest (best) first. Effective priority is the real priority times a per-user
+    factor that admins set. The real priority worsens with recent usage, which
+    decays with a half-life of a day by default.
 
-    Each row has the effective priority, the real priority and factor it is the product
-    of, CPUs in use now and total usage hours (both weighted, by CPUs unless the pool
-    weights slots otherwise), the user's idle, running and held jobs, and their rank
-    among the users with idle jobs now (1 is offered slots first; for a user with no
-    idle jobs, where their next one would be). A user with no usage record yet counts as
-    the best priority. A user who submits under accounting groups has one row per group
-    they have jobs queued in. 'all' lists the users with jobs in a queue now. Job counts
-    come from the schedds' submitter ads, which can trail the queue by a few minutes.
-    The negotiator's answer is reused for up to five minutes; as_of says when it was
-    read. When the negotiator does not answer, the last answer is returned with a
-    warning."""
+    Each row has the effective priority, the real priority and factor, CPUs in use
+    now, total usage hours (both weighted by CPUs unless the pool weights slots
+    otherwise), the user's idle, running and held jobs, and their rank among users
+    with idle jobs. Rank 1 is offered slots first; for a user with no idle jobs,
+    rank is where their next one would land. A user with no usage record yet has
+    the best priority. A user who submits under accounting groups gets one row per
+    group they have jobs queued in. 'all' lists every user with jobs in a queue now.
+    Job counts come from the schedds' submitter ads, which can trail the queue by a
+    few minutes. The negotiator's answer is cached for up to five minutes, and
+    as_of says when it was read. If the negotiator does not answer, the last answer
+    comes back with a warning."""
     log.info("user_priority owner=%s", owner)
     constraint, name = pool.owner_constraint(owner)
     table = priority_table()
