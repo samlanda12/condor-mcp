@@ -26,6 +26,8 @@ from condor_mcp.classads import get
 ITEM = "$(item)"
 # A submit command or a +Attribute. See compose() for why keys are restricted.
 COMMAND = re.compile(r"\+?[A-Za-z_][A-Za-z0-9_.]*")
+# All HTCondor trims from a line. str.strip() also trims \x1c-\x1f, \x85, \xa0 and Unicode spaces.
+BLANKS = " \t\r\x0b\x0c"
 
 
 def _multiline(value: str) -> bool:
@@ -147,19 +149,20 @@ def _statements(text: str) -> list[str]:
     """The text's lines joined the way condor_submit joins them. A line ending in
     a backslash (trailing blanks allowed) continues onto the next, keyword
     included. A comment line that starts a statement stands alone, backslash or
-    not; one inside a continued statement is dropped, and the statement goes on
-    only if the comment ends in a backslash too. Leading blanks of a continuation
-    line are dropped here, which can only join more than condor_submit does."""
+    not; one inside a continued statement leaves only its last character, so the
+    statement goes on if that is a backslash and otherwise ends with it. Joining
+    where condor_submit does not would hide a keyword behind the line before it,
+    so only BLANKS are trimmed."""
     statements: list[str] = []
     current: str | None = None
     for raw in text.split("\n"):  # a bare \r does not end a line; \r\n does
-        line = raw.strip()
+        line = raw.strip(BLANKS)
         more = line.endswith("\\")
         if line.startswith("#"):
             if current is None:
                 statements.append(line)
             elif not more:
-                statements.append(current)
+                statements.append(current + line[-1])
                 current = None
             continue
         current = (current or "") + (line[:-1] if more else line)
