@@ -111,6 +111,29 @@ async def test_act_refuses_another_users_job(fresh_job, monkeypatch):
     assert job["status"] in ("idle", "running") and "hold" not in job
 
 
+async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch):
+    """The hold went through, so a failed query afterwards is a warning, not an error."""
+    import classad2 as classad
+
+    from condor_mcp import pool
+
+    job = classad.ClassAd({"ClusterId": 7, "ProcId": 0, "Owner": pool.settings.user, "JobStatus": 1})
+    answers = iter([[job]])
+
+    def query_schedd(*args, **kw):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise ToolError("Could not reach the schedd (local)") from None
+
+    monkeypatch.setattr(pool, "query_schedd", query_schedd)
+    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalChangedAds": 1}))
+    out = await call("hold_job", cluster_id=7, proc_id=0, reason="test")
+    assert out["changed"] == 1
+    assert out["jobs"] == [{"job_id": "7.0", "status_before": "idle"}]
+    assert "could not be read back" in out["warnings"][0] and "Could not reach" in out["warnings"][0]
+
+
 @pytest.mark.parametrize("args", [{"reason": ""}, {}, {"proc_id": -1, "reason": "x"}])
 async def test_act_argument_errors(args):
     with pytest.raises(ToolError):

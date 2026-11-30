@@ -359,7 +359,8 @@ def schedd_health(name: str, ad: classad.ClassAd | None) -> dict[str, Any]:
     running, cap = get(ad, "TotalRunningJobs"), get(ad, "MaxJobsRunning")
     row["jobs"] = {"running": running, "idle": get(ad, "TotalIdleJobs"), "held": get(ad, "TotalHeldJobs")}
     row["max_running"] = cap
-    if running is not None and cap is not None and running >= cap:
+    row["at_cap"] = running is not None and cap is not None and running >= cap
+    if row["at_cap"]:
         row["note"] = "At its MaxJobsRunning cap: no more of its jobs start until running ones end."
     return row
 

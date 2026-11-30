@@ -105,7 +105,14 @@ def _act(
             f"The schedd ({name}) denied permission to {verb} {label}. The server runs as "
             f"{getpass.getuser()}; only the job's owner or a queue superuser can change it."
         )
-    after = {classads.job_id(ad): ad for ad in pool.query_schedd(name, schedd, constraint, _ACT_PROJECTION)}
+    out: dict[str, Any] = {"action": verb, "reason": reason, "changed": changed}
+    try:
+        after = {classads.job_id(ad): ad for ad in pool.query_schedd(name, schedd, constraint, _ACT_PROJECTION)}
+    except ToolError as exc:  # the action went through; only the report of it is missing
+        out["jobs"] = [{"job_id": jid, "status_before": classads.status_name(ad)} for jid, ad in before.items()]
+        out["warnings"] = [f"The schedd took the request, but the jobs could not be read back afterwards: {exc}"]
+        log.info("  -> %s changed %d, read-back failed", verb, changed)
+        return pool.tag_schedd(out, name)
     # A job gone after a remove was removed; gone after a hold or release, it left on its own
     gone = "removed" if action == htcondor.JobAction.Remove else "left the queue"
     rows = []
@@ -121,7 +128,7 @@ def _act(
         elif get(new, "JobStatus") == JobStatus.HELD:
             row["hold_reason"] = get(new, "HoldReason")
         rows.append(row)
-    out: dict[str, Any] = {"action": verb, "reason": reason, "changed": changed, "jobs": rows}
+    out["jobs"] = rows
     if changed == 0:
         states = ", ".join(f"{r['job_id']} is {r['status_after']}" for r in rows)
         out["note"] = f"Nothing to {verb}: {states}."

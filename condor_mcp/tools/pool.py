@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from condor_mcp import classads, pool
+from condor_mcp import classads, diagnose, pool
 from condor_mcp.app import READ_ONLY, OwnerField, mcp, no_slots, priority_row, priority_table, submitter_name
 from condor_mcp.classads import get
 from condor_mcp.pool import log
@@ -50,15 +50,16 @@ def pool_status(
         by_state[get(ad, "State", "Unknown")] += 1
         if get(ad, "DynamicSlot", False):
             continue  # its resources are accounted for through the parent slot
-        unclaimed = get(ad, "State") == "Unclaimed"
-        partitionable = bool(get(ad, "PartitionableSlot", False))
         totals = classads.slot_totals(ad)
         total_c, total_m, total_g = totals["Cpus"], totals["Memory"], totals["GPUs"]
-        # A partitionable slot's own Cpus/Memory/GPUs are what is left after its
-        # dynamic children took theirs. A static slot is all-or-nothing.
-        free_c = int(get(ad, "Cpus", 0) or 0) if (partitionable or unclaimed) else 0
-        free_m = int(get(ad, "Memory", 0) or 0) if (partitionable or unclaimed) else 0
-        free_g = int(get(ad, "GPUs", 0) or 0) if (partitionable or unclaimed) else 0
+        # A partitionable slot's own Cpus/Memory/GPUs are what its dynamic children left,
+        # and a static slot's are all of it. Either is free only while Unclaimed, as in
+        # diagnose.free_now: a drained or owner-reserved machine starts no job, and a
+        # claimed partitionable slot's leftovers belong to the schedd that claimed it.
+        free = diagnose.free_now(ad)
+        free_c = int(get(ad, "Cpus", 0) or 0) if free else 0
+        free_m = int(get(ad, "Memory", 0) or 0) if free else 0
+        free_g = int(get(ad, "GPUs", 0) or 0) if free else 0
         cpus["total"] += total_c
         cpus["available"] += free_c
         memory["total"] += total_m
