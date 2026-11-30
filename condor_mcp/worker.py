@@ -165,11 +165,12 @@ def schedd_act(
     return schedd.act(action, constraint, reason=reason)
 
 
-def schedd_submit(schedd: htcondor.Schedd, text: str, overrides: dict[str, str]) -> htcondor.SubmitResult:
-    """Submit text, with overrides on top. Takes text because str(Submit) drops inline queue items."""
-    description = htcondor.Submit(text)
-    description.update(overrides)
-    return schedd.submit(description)
+def schedd_submit(schedd: htcondor.Schedd, text: str, cwd: str) -> htcondor.SubmitResult:
+    """Submit text with relative paths (initialdir, executable, queue ... from file) taken
+    against cwd, as condor_submit run there would. Takes text because str(Submit) drops
+    inline queue items. The cwd is not restored: no other call here uses relative paths."""
+    os.chdir(cwd)
+    return schedd.submit(htcondor.Submit(text))
 
 
 def collector_query(

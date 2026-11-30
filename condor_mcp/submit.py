@@ -219,23 +219,6 @@ def load(submit_text: str | None, submit_file: str | None) -> tuple[str, Path | 
         raise ToolError(f"Could not read submit file {path}: {exc.strerror or exc}.") from exc
 
 
-def prepare(sub: htcondor.Submit, default_dir: Path) -> Path:
-    """Pin down where the job runs from, the way condor_submit would if run in
-    default_dir: initialdir defaults to it, a relative initialdir is taken
-    against it, and so is a relative executable (not against initialdir), since
-    the bindings would otherwise take it against the server's own cwd."""
-    base = Path(os.path.expanduser(sub.get("initialdir") or "."))
-    if not base.is_absolute():
-        base = default_dir / base
-    if "$(" not in str(base) and not base.is_dir():  # a macro path is checked by the dry run
-        raise ToolError(f"initialdir {base} does not exist.")
-    sub["initialdir"] = str(base)
-    executable = os.path.expanduser(sub.get("executable") or "")
-    if executable and "$(" not in executable and not os.path.isabs(executable):
-        sub["executable"] = str(default_dir / executable)
-    return base
-
-
 def dry_run(text: str, cwd: Path | None = None) -> tuple[list[classad.ClassAd], list[str]]:
     """Job ads from condor_submit -dry-run plus its errors and warnings.
     Only the first ad is complete; the rest hold the attributes that differ.

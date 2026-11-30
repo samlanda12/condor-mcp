@@ -158,31 +158,27 @@ def submit_job(
         raise ToolError(f"Refusing to submit: {reason}")
     if problem := submit.parse(text):
         raise ToolError(problem)
-    description = htcondor.Submit(text)
     if file_dir is None:
         try:
             pool.settings.workdir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ToolError(f"Could not create the work directory {pool.settings.workdir}: {exc}") from exc
-    default_dir = file_dir or pool.settings.workdir
-    base = submit.prepare(description, default_dir)
-    # The original text still has a relative initialdir, so run from where condor_submit would.
-    ads, warnings = submit.dry_run(text, cwd=default_dir)
+    # Both the dry run and the submit run from here, so relative paths resolve the same way
+    cwd = file_dir or pool.settings.workdir
+    ads, warnings = submit.dry_run(text, cwd=cwd)
     errors = [m for m in warnings if m.startswith("ERROR")]
     if errors or not ads:
         reported = " ".join(errors or warnings) or "no job ads"
         raise ToolError(f"Refusing to submit, condor_submit reported: {reported}")
+    submit_dir = get(ads[0], "Iwd")
     if dry_run:
         rows = [submit.dry_run_row(ad) for ad in submit.complete_ads(ads)]
         log.info("  -> dry run, %d jobs", len(rows))
-        return {"dry_run": True, "jobs": len(rows), "submit_dir": str(base), "job_ads": rows, "warnings": warnings}
+        return {"dry_run": True, "jobs": len(rows), "submit_dir": submit_dir, "job_ads": rows, "warnings": warnings}
 
     name, schedd = next(pool.schedds())
     try:
-        # As text plus what prepare() pinned: a Submit object cannot be sent to the process
-        # that makes the call, and str(description) loses an inline queue item list
-        pinned = {key: description[key] for key in ("initialdir", "executable") if key in description}
-        result = pool.call(worker.schedd_submit, schedd, text, pinned)
+        result = pool.call(worker.schedd_submit, schedd, text, str(cwd))
     except NoAnswer as exc:
         raise ToolError(
             f"The schedd ({name}) did not answer the submit: {exc}. The jobs may or may not "
@@ -199,7 +195,7 @@ def submit_job(
     out: dict[str, Any] = {
         "cluster_id": cluster,
         "jobs": result.num_procs(),
-        "submit_dir": str(base),
+        "submit_dir": submit_dir,
         "job_list": [classads.compact_job(ad) for ad in queued],
         "warnings": warnings,
     }

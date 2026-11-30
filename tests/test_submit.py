@@ -1,5 +1,4 @@
-"""The submit tools against the live pool. Only the submitted_job fixture queues
-anything, and it removes what it queued."""
+"""The submit tools against the live pool. Every test that queues jobs removes them."""
 
 from __future__ import annotations
 
@@ -236,8 +235,8 @@ async def test_submit_job_queues_it(submitted_job):
 
 
 async def test_submit_job_queues_inline_item_list(tmp_path):
-    """The items of a queue ... from ( list reach the schedd, and so does the executable
-    pinned against the file's directory."""
+    """The items of a queue ... from ( list reach the schedd, and the relative
+    executable is taken against the file's directory."""
     script = tmp_path / "run.sh"
     script.write_text("#!/bin/sh\nsleep 600\n")
     script.chmod(0o755)
@@ -260,13 +259,49 @@ async def test_submit_job_queues_inline_item_list(tmp_path):
         htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
 
 
+async def queued_ads(sub: Path) -> tuple[dict, list]:
+    """Submit the file, then return the result and the queued jobs' ads, removing them."""
+    out = await call("submit_job", submit_file=str(sub))
+    cluster = out["cluster_id"]
+    try:
+        ads = htcondor.Schedd().query(f"ClusterId == {cluster}", projection=["ProcId", "Cmd", "Args", "Iwd"])
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
+    return out, sorted(ads, key=lambda ad: ad["ProcId"])
+
+
+async def test_submit_job_honours_initial_dir_spelling(tmp_path):
+    """initial_dir is one of initialdir's other spellings; the job runs there, and the
+    relative executable is still taken against the file's directory."""
+    (tmp_path / "other").mkdir()
+    script = tmp_path / "run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    sub = tmp_path / "job.sub"
+    sub.write_text(f"initial_dir = other\nexecutable = run.sh\nhold = true\n+{TAG} = true\nqueue 1\n")
+    out, ads = await queued_ads(sub)
+    assert out["submit_dir"] == str(tmp_path / "other")
+    assert [(ad["Iwd"], ad["Cmd"]) for ad in ads] == [(str(tmp_path / "other"), str(script))]
+
+
+async def test_submit_job_queues_from_relative_item_file(tmp_path):
+    (tmp_path / "items.txt").write_text("a\nb\n")
+    sub = tmp_path / "job.sub"
+    sub.write_text(
+        f"executable = /bin/sleep\narguments = $(item)\nhold = true\n+{TAG} = true\nqueue item from items.txt\n"
+    )
+    out, ads = await queued_ads(sub)
+    assert out["jobs"] == 2
+    assert [ad["Args"] for ad in ads] == ["a", "b"]
+
+
 async def test_submit_refuses_missing_executable():
     with pytest.raises(ToolError, match="Refusing to submit.*Can't access executable"):
         await call("submit_job", submit_text=f"executable = /nonexistent/x\n+{TAG} = true\nqueue 1\n")
 
 
 async def test_submit_refuses_missing_initialdir():
-    with pytest.raises(ToolError, match="initialdir /nonexistent/d does not exist"):
+    with pytest.raises(ToolError, match="Refusing to submit.*No such directory: /nonexistent/d"):
         await call("submit_job", submit_text="executable = /bin/sleep\ninitialdir = /nonexistent/d\nqueue 1\n")
 
 
