@@ -191,6 +191,8 @@ def submit_job(
             f"The schedd ({name}) did not answer the submit: {exc}. The jobs may or may not "
             "have been queued; check with list_jobs before submitting again."
         ) from exc
+    except OSError as exc:  # the worker could not chdir there; nothing was submitted
+        raise ToolError(f"Could not submit from {cwd}: {exc}. Nothing was queued.") from exc
     except (htcondor.HTCondorException, RuntimeError, ValueError) as exc:
         raise ToolError(f"The schedd ({name}) refused the submit: {exc}") from exc
     cluster = result.cluster()
@@ -206,7 +208,8 @@ def submit_job(
         "jobs": result.num_procs(),
         "submit_dir": submit_dir,
         "job_list": [classads.compact_job(ad) for ad in queued],
-        "truncated": result.num_procs() > len(queued),
+        # Not num_procs > len(queued): jobs that already left the queue were not cut
+        "truncated": result.num_procs() > MAX_ROWS,
         "warnings": warnings,
     }
     pool.tag_schedd(out, name)

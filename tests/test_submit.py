@@ -12,6 +12,7 @@ import htcondor2 as htcondor
 import pytest
 from fastmcp.exceptions import ToolError
 
+from condor_mcp import pool, submit, worker
 from conftest import TAG, WORKDIR, call
 
 ME = getpass.getuser()
@@ -293,6 +294,42 @@ async def test_submit_job_queues_from_relative_item_file(tmp_path):
     out, ads = await queued_ads(sub)
     assert out["jobs"] == 2
     assert [ad["Args"] for ad in ads] == ["a", "b"]
+
+
+async def test_submit_job_not_truncated_when_jobs_left_the_queue(tmp_path, monkeypatch):
+    """A job that leaves the queue before the read-back is missing from job_list, but
+    the list was not cut at MAX_ROWS."""
+    real_call = pool.call
+
+    def drop_one(fn, *args):
+        out = real_call(fn, *args)
+        return out[:-1] if fn is worker.schedd_query else out
+
+    monkeypatch.setattr(pool, "call", drop_one)
+    out = await call("submit_job", submit_text=f"executable = /bin/sleep\nhold = true\n+{TAG} = true\nqueue 2\n")
+    try:
+        assert out["jobs"] == 2 and len(out["job_list"]) == 1 and out["truncated"] is False
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {out['cluster_id']}")
+
+
+async def test_submit_job_reports_missing_submit_dir(tmp_path, monkeypatch):
+    """The directory is gone between the dry run and the submit: a ToolError, not a raw OSError."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    sub = run_dir / "job.sub"
+    sub.write_text(f"executable = /bin/sleep\nhold = true\n+{TAG} = true\nqueue 1\n")
+    real_dry_run = submit.dry_run
+
+    def dry_run_then_remove(text, cwd):
+        out = real_dry_run(text, cwd=cwd)
+        sub.unlink()
+        run_dir.rmdir()
+        return out
+
+    monkeypatch.setattr(submit, "dry_run", dry_run_then_remove)
+    with pytest.raises(ToolError, match=f"Could not submit from {run_dir}.*Nothing was queued"):
+        await call("submit_job", submit_file=str(sub))
 
 
 async def test_submit_refuses_missing_executable():
