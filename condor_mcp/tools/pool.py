@@ -9,14 +9,14 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from condor_mcp import classads, diagnose, pool
-from condor_mcp.app import READ_ONLY, OwnerField, mcp, no_slots, priority_row, priority_table, submitter_name
+from condor_mcp.app import MAX_ROWS, READ_ONLY, OwnerField, mcp, no_slots, priority_row, priority_table, submitter_name
 from condor_mcp.classads import get
 from condor_mcp.pool import log
 
 
 @mcp.tool(annotations=READ_ONLY, tags={"pool", "read-only"})
 def pool_status(
-    detail: Annotated[bool, Field(description="Also return one row per slot.")] = False,
+    detail: Annotated[bool, Field(description="Also return one row per slot, for the first 50 slots.")] = False,
 ) -> dict[str, Any]:
     """Report the pool's capacity from the collector: machines, slots by state,
     total and available CPUs, memory and GPUs, GPUs by model where the pool
@@ -89,7 +89,8 @@ def pool_status(
     except ToolError as exc:  # the slots are still worth returning
         out["warnings"] = [str(exc)]
     if detail:
-        out["slot_list"] = [classads.summarize_slot(ad, pool.settings.slot_attrs) for ad in ads]
+        out["slot_list"] = [classads.summarize_slot(ad, pool.settings.slot_attrs) for ad in ads[:MAX_ROWS]]
+        out["slot_list_truncated"] = len(ads) > MAX_ROWS
     log.info("  -> %d slots, %d/%d cpus free", len(ads), cpus["available"], cpus["total"])
     return out
 

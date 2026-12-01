@@ -10,7 +10,7 @@ import anyio
 import pytest
 from fastmcp.exceptions import ToolError
 
-from conftest import call
+from conftest import TAG, call
 
 ME = getpass.getuser()
 
@@ -127,11 +127,36 @@ async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch):
             raise ToolError("Could not reach the schedd (local)") from None
 
     monkeypatch.setattr(pool, "query_schedd", query_schedd)
-    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalChangedAds": 1}))
+    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalSuccess": 1}))
     out = await call("hold_job", cluster_id=7, proc_id=0, reason="test")
     assert out["changed"] == 1
     assert out["jobs"] == [{"job_id": "7.0", "status_before": "idle"}]
     assert "could not be read back" in out["warnings"][0] and "Could not reach" in out["warnings"][0]
+
+
+async def test_a_large_cluster_returns_50_rows_with_full_counts():
+    """A job array's rows stop at 50 in submit_job, hold_reasons and hold_job; the counts
+    still cover every job. The jobs are queued on hold, so none of them runs."""
+    import htcondor2 as htcondor
+
+    text = f"executable = /bin/sleep\narguments = 600\nhold = true\nrequest_memory = 64MB\n+{TAG} = true\nqueue 60\n"
+    out = await call("submit_job", submit_text=text)
+    cluster = out["cluster_id"]
+    try:
+        assert (out["jobs"], len(out["job_list"]), out["truncated"]) == (60, 50, True)
+        held = await call("hold_reasons")
+        assert len(held["held_jobs"]) == 50 and held["truncated"]
+        by_code = {c["code"]: c["count"] for c in held["by_code"]}
+        assert held["count"] >= 60 and by_code[15] >= 60  # code 15: submitted on hold
+        # Held at submit (code 15), so a hold by the user holds them again, as code 1
+        first = await call("hold_job", cluster_id=cluster, reason="test")
+        assert first["changed"] == 60 and first["counts_after"] == {"held": 60}
+        again = await call("hold_job", cluster_id=cluster, reason="test")
+        assert again["changed"] == 0 and len(again["jobs"]) == 50 and again["truncated"]
+        assert again["counts_after"] == {"held": 60}
+        assert again["note"].endswith(", and 10 more.")
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
 
 
 @pytest.mark.parametrize("args", [{"reason": ""}, {}, {"proc_id": -1, "reason": "x"}])
