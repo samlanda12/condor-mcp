@@ -299,6 +299,12 @@ def test_free_now_and_users_ahead():
     assert "2 users with idle jobs and a better fair-share priority may take them first" in ahead[0]
 
 
+def test_backfill_slot_is_free_now():
+    """Backfill work is evicted to start a real job, so the slot could start it now."""
+    matched = diagnose.match(gpu_job(), [slot("gpu1", 8, 16000, gpus=1, state="Backfill")])
+    assert (matched["accept_the_job"], matched["free_now"]) == (1, 1)
+
+
 def test_busy_static_slot_and_rank():
     busy = slot("cpu1", 8, 16000, gpus=1, partitionable=False, state="Claimed")
     matched = diagnose.match(gpu_job(), [busy])

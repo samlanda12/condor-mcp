@@ -53,7 +53,7 @@ def pool_status(
         totals = classads.slot_totals(ad)
         total_c, total_m, total_g = totals["Cpus"], totals["Memory"], totals["GPUs"]
         # A partitionable slot's own Cpus/Memory/GPUs are what its dynamic children left,
-        # and a static slot's are all of it. Either is free only while Unclaimed, as in
+        # and a static slot's are all of it. Either is free only while Unclaimed or Backfill, as in
         # diagnose.free_now: a drained or owner-reserved machine starts no job, and a
         # claimed partitionable slot's leftovers belong to the schedd that claimed it.
         free = diagnose.free_now(ad)

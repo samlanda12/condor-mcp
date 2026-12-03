@@ -111,8 +111,10 @@ async def test_act_refuses_another_users_job(fresh_job, monkeypatch):
     assert job["status"] in ("idle", "running") and "hold" not in job
 
 
-async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch):
-    """The hold went through, so a failed query afterwards is a warning, not an error."""
+@pytest.mark.parametrize(("changed", "says"), [(1, "1 job"), (0, "0 jobs")])
+async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch, changed, says):
+    """The hold went through, so a failed query afterwards is a warning, not an error.
+    The warning gives the schedd's count, so a hold that changed nothing does not read as done."""
     import classad2 as classad
 
     from condor_mcp import pool
@@ -127,11 +129,13 @@ async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch):
             raise ToolError("Could not reach the schedd (local)") from None
 
     monkeypatch.setattr(pool, "query_schedd", query_schedd)
-    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalSuccess": 1}))
+    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalSuccess": changed}))
     out = await call("hold_job", cluster_id=7, proc_id=0, reason="test")
-    assert out["changed"] == 1
+    assert out["changed"] == changed
     assert out["jobs"] == [{"job_id": "7.0", "status_before": "idle"}]
-    assert "could not be read back" in out["warnings"][0] and "Could not reach" in out["warnings"][0]
+    (warning,) = out["warnings"]
+    assert warning.startswith(f"The schedd reported {says} changed, but the jobs could not be read back")
+    assert "Could not reach" in warning
 
 
 async def test_a_large_cluster_returns_50_rows_with_full_counts():

@@ -105,9 +105,10 @@ def largest(sized: list[classad.ClassAd]) -> dict[str, int]:
 
 def free_now(slot: classad.ClassAd) -> bool:
     """Whether the slot has resources no job holds: an unclaimed static slot, or the
-    leftovers of an unclaimed partitionable slot. A claimed partitionable slot's leftovers
+    leftovers of an unclaimed partitionable slot. A Backfill slot counts too, since its
+    backfill work is evicted to start a real job. A claimed partitionable slot's leftovers
     belong to the schedd that claimed them."""
-    return get(slot, "State") == "Unclaimed"
+    return get(slot, "State") in ("Unclaimed", "Backfill")
 
 
 def _with_requirements(job: classad.ClassAd, expr: classad.ExprTree) -> classad.ClassAd:

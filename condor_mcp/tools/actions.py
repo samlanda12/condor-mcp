@@ -113,7 +113,10 @@ def _act(
     except ToolError as exc:  # the action went through; only the report of it is missing
         jobs = [{"job_id": jid, "status_before": classads.status_name(ad)} for jid, ad in before.items()]
         out.update(jobs=jobs[:MAX_ROWS], truncated=len(jobs) > MAX_ROWS)
-        out["warnings"] = [f"The schedd took the request, but the jobs could not be read back afterwards: {exc}"]
+        jobs_changed = f"{changed} job" if changed == 1 else f"{changed} jobs"
+        out["warnings"] = [
+            f"The schedd reported {jobs_changed} changed, but the jobs could not be read back afterwards: {exc}"
+        ]
         log.info("  -> %s changed %d, read-back failed", verb, changed)
         return pool.tag_schedd(out, name)
     # A job gone after a remove was removed; gone after a hold or release, it left on its own
