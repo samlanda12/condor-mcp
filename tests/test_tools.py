@@ -296,6 +296,39 @@ async def test_pool_status_gpu_models(monkeypatch):
     assert [s["gpu_model"] for s in out["slot_list"]] == ["NVIDIA A100", "Tesla K80"]
 
 
+async def test_pool_status_counts_only_unclaimed_and_backfill_slots_as_free(monkeypatch):
+    """A drained, owner-reserved or claimed partitionable slot's leftovers start no job;
+    a Backfill slot's do, since its backfill work is evicted for a real job."""
+    import classad2 as classad
+
+    from condor_mcp import pool
+
+    def pslot(machine, state, cpus):
+        return classad.ClassAd(
+            {
+                "Name": f"slot1@{machine}",
+                "Machine": machine,
+                "State": state,
+                "PartitionableSlot": True,
+                "Cpus": cpus,
+                "Memory": cpus * 1000,
+                "GPUs": 1,
+                "TotalSlotCpus": 16,
+                "TotalSlotMemory": 16000,
+                "TotalSlotGPUs": 1,
+            }
+        )
+
+    slots = [pslot("drained", "Drained", 16), pslot("owner", "Owner", 16), pslot("claimed", "Claimed", 8)]
+    slots += [pslot("free", "Unclaimed", 4), pslot("backfill", "Backfill", 2)]
+    monkeypatch.setattr(pool, "query_slots", lambda projection, constraint=None: slots)
+    out = await call("pool_status")
+    assert out["cpus"] == {"total": 80, "available": 6}
+    assert out["memory_mb"] == {"total": 80000, "available": 6000}
+    assert (out["gpus"]["total"], out["gpus"]["available"]) == (5, 2)
+    assert out["largest_free_cpu_block"]["machine"] == "free"
+
+
 async def test_job_details_requested_gpus():
     """RequestGPUs is fetched; the job is submitted on hold so it never needs a GPU slot."""
     import htcondor2 as htcondor

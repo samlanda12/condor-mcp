@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+from collections import Counter
 from typing import Annotated, Any
 
 import htcondor2 as htcondor
@@ -11,7 +12,7 @@ from htcondor2 import JobStatus
 from pydantic import Field
 
 from condor_mcp import classads, pool, worker
-from condor_mcp.app import ACT, DESTRUCTIVE, ClusterField, mcp
+from condor_mcp.app import ACT, DESTRUCTIVE, MAX_ROWS, ClusterField, mcp
 from condor_mcp.classads import get
 from condor_mcp.pool import log
 from condor_mcp.worker import NoAnswer
@@ -98,14 +99,26 @@ def _act(
         raise ToolError(f"The schedd ({name}) could not {verb} {label}: {exc}") from exc
     if result is None:  # htcondor2 returns None instead of raising when the schedd sends no result
         raise ToolError(f"The schedd ({name}) returned no result for {verb} {label}; try again.")
-    changed = get(result, "TotalChangedAds", 0)
+    # TotalSuccess counts the jobs the action changed; TotalChangedAds stays at 1 for a whole cluster
+    changed = get(result, "TotalSuccess", 0)
     if changed == 0 and get(result, "TotalPermissionDenied", 0):
         # Names the OS user, not CONDOR_MCP_USER as the refusal above does
         raise ToolError(
             f"The schedd ({name}) denied permission to {verb} {label}. The server runs as "
             f"{getpass.getuser()}; only the job's owner or a queue superuser can change it."
         )
-    after = {classads.job_id(ad): ad for ad in pool.query_schedd(name, schedd, constraint, _ACT_PROJECTION)}
+    out: dict[str, Any] = {"action": verb, "reason": reason, "changed": changed}
+    try:
+        after = {classads.job_id(ad): ad for ad in pool.query_schedd(name, schedd, constraint, _ACT_PROJECTION)}
+    except ToolError as exc:  # the action went through; only the report of it is missing
+        jobs = [{"job_id": jid, "status_before": classads.status_name(ad)} for jid, ad in before.items()]
+        out.update(jobs=jobs[:MAX_ROWS], truncated=len(jobs) > MAX_ROWS)
+        jobs_changed = f"{changed} job" if changed == 1 else f"{changed} jobs"
+        out["warnings"] = [
+            f"The schedd reported {jobs_changed} changed, but the jobs could not be read back afterwards: {exc}"
+        ]
+        log.info("  -> %s changed %d, read-back failed", verb, changed)
+        return pool.tag_schedd(out, name)
     # A job gone after a remove was removed; gone after a hold or release, it left on its own
     gone = "removed" if action == htcondor.JobAction.Remove else "left the queue"
     rows = []
@@ -121,10 +134,13 @@ def _act(
         elif get(new, "JobStatus") == JobStatus.HELD:
             row["hold_reason"] = get(new, "HoldReason")
         rows.append(row)
-    out: dict[str, Any] = {"action": verb, "reason": reason, "changed": changed, "jobs": rows}
+    out.update(jobs=rows[:MAX_ROWS], truncated=len(rows) > MAX_ROWS)
+    if out["truncated"]:
+        out["counts_after"] = dict(Counter(row["status_after"] for row in rows))
     if changed == 0:
-        states = ", ".join(f"{r['job_id']} is {r['status_after']}" for r in rows)
-        out["note"] = f"Nothing to {verb}: {states}."
+        states = ", ".join(f"{r['job_id']} is {r['status_after']}" for r in out["jobs"])
+        more = f", and {len(rows) - MAX_ROWS} more" if out["truncated"] else ""
+        out["note"] = f"Nothing to {verb}: {states}{more}."
     pool.tag_schedd(out, name)
     log.info("  -> %s changed %d of %d", verb, changed, len(rows))
     return out
@@ -140,7 +156,8 @@ def hold_job(
     and it stays in the queue until released. Use this to pause a job or to stop
     a misbehaving one without losing it. Acts on every job in the
     cluster unless proc_id is given, and only on jobs the configured user owns.
-    Returns each job's status before and after; a job that was already held is
+    Returns each job's status before and after, for at most 50 jobs, with
+    counts_after for all of them past that. A job that was already held is
     left alone and reported."""
     return _act(htcondor.JobAction.Hold, cluster_id, proc_id, reason)
 
@@ -155,7 +172,8 @@ def release_job(
     the cause first (hold_reasons says what it was): a job released with the
     cause still present goes straight back on hold. Acts on every job in the
     cluster unless proc_id is given, and only on jobs the configured user owns.
-    Returns each job's status before and after; a job that was not held is left
+    Returns each job's status before and after, for at most 50 jobs, with
+    counts_after for all of them past that. A job that was not held is left
     alone and reported."""
     return _act(htcondor.JobAction.Release, cluster_id, proc_id, reason)
 
@@ -173,7 +191,8 @@ def remove_job(
     to cancel, kill, or delete a job; use hold_job to pause one instead. Removes
     the one job proc_id names, or every job in the cluster with all_procs=True;
     one of the two is required. Acts only on jobs the configured user owns.
-    Returns each job's status before and after; a job that has already left the
+    Returns each job's status before and after, for at most 50 jobs, with
+    counts_after for all of them past that. A job that has already left the
     queue is reported as such rather than an error."""
     # Unlike hold and release, an omitted proc_id does not mean the whole cluster: there is no
     # undo, so the caller has to say which it meant.

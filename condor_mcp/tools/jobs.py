@@ -13,7 +13,7 @@ from htcondor2 import JobStatus
 from pydantic import Field
 
 from condor_mcp import classads, pool
-from condor_mcp.app import READ_ONLY, ClusterField, OwnerField, job_projection, mcp, require_job
+from condor_mcp.app import MAX_ROWS, READ_ONLY, ClusterField, OwnerField, job_projection, job_rows, mcp, require_job
 from condor_mcp.classads import get
 from condor_mcp.pool import log
 
@@ -64,12 +64,7 @@ def list_jobs(
         constraint, job_projection(classads.JOB_LIST_PROJECTION), limit=limit, failed=failed
     )
     found.sort(key=lambda pair: (get(pair[1], "ClusterId", 0), get(pair[1], "ProcId", 0)))
-    rows = []
-    for schedd, ad in found[:limit]:
-        row = classads.compact_job(ad)
-        if pool.settings.job_attrs:
-            row["site"] = classads.site_attrs(ad, pool.settings.job_attrs)
-        rows.append(pool.tag_schedd(row, schedd))
+    rows = job_rows(found[:limit], classads.compact_job)
     matching = counts[status] if status else sum(counts.values())
     out: dict[str, Any] = {
         "owner": name or "all",
@@ -90,10 +85,12 @@ def list_jobs(
 
 @mcp.tool(annotations=READ_ONLY, tags={"jobs", "read-only"})
 def hold_reasons(owner: Annotated[str, OwnerField] = "me") -> dict[str, Any]:
-    """Explain why jobs are on hold: every held job with HTCondor's hold message,
+    """Explain why jobs are on hold: each held job with HTCondor's hold message,
     the numeric hold code, and what that code means in plain language, plus a
-    tally by code. Use this for "why is my job held" or "what's wrong with my
-    jobs". A job that is not held will not appear; check it with job_details."""
+    count and a tally by code. Lists the first 50 held jobs; the count and the
+    tally cover all of them. Use this for "why is my job held" or "what's wrong
+    with my jobs". A job that is not held will not appear; check it with
+    job_details."""
     log.info("hold_reasons owner=%s", owner)
     constraint, name = pool.owner_constraint(owner)
     found, failed = pool.query_jobs(
@@ -101,27 +98,23 @@ def hold_reasons(owner: Annotated[str, OwnerField] = "me") -> dict[str, Any]:
         job_projection(classads.HELD_PROJECTION),
     )
     found.sort(key=lambda pair: (get(pair[1], "ClusterId", 0), get(pair[1], "ProcId", 0)))
-    rows = []
-    for schedd, ad in found:
-        row = classads.held_job(ad)
-        if pool.settings.job_attrs:
-            row["site"] = classads.site_attrs(ad, pool.settings.job_attrs)
-        rows.append(pool.tag_schedd(row, schedd))
-    tally = Counter(row["code"] for row in rows)
+    rows = job_rows(found[:MAX_ROWS], classads.held_job)
+    tally = Counter(get(ad, "HoldReasonCode") for _, ad in found)
     out = {
         "owner": name or "all",
-        "count": len(rows),
+        "count": len(found),
         "by_code": [
             {"code": code, "count": n, "meaning": classads.HOLD_CODES.get(code, "see the HTCondor manual")}
             for code, n in sorted(tally.items(), key=lambda kv: -kv[1])
         ],
         "held_jobs": rows,
+        "truncated": len(found) > len(rows),
     }
     if not rows:
         out["note"] = f"No held jobs for {name or 'anyone'}."
     if failed:
         out["warnings"] = list(failed.values())
-    log.info("  -> %d held", len(rows))
+    log.info("  -> %d held", len(found))
     return out
 
 
@@ -145,12 +138,7 @@ def job_history(
         constraint = f"({constraint}) && ClusterId == {cluster_id}"
     # One extra per schedd, so a list cut at the limit can say so
     found, failed = pool.query_history(constraint, job_projection(classads.HISTORY_PROJECTION), limit + 1)
-    rows = []
-    for schedd, ad in found[:limit]:
-        row = classads.finished_job(ad)
-        if pool.settings.job_attrs:
-            row["site"] = classads.site_attrs(ad, pool.settings.job_attrs)
-        rows.append(pool.tag_schedd(row, schedd))
+    rows = job_rows(found[:limit], classads.finished_job)
     out: dict[str, Any] = {"owner": name or "all", "jobs": rows, "truncated": len(found) > limit}
     if not rows:
         who = f"for {name}" if name else "for anyone"

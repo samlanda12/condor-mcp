@@ -28,6 +28,11 @@ ITEM = "$(item)"
 COMMAND = re.compile(r"\+?[A-Za-z_][A-Za-z0-9_.]*")
 # All HTCondor trims from a line. str.strip() also trims \x1c-\x1f, \x85, \xa0 and Unicode spaces.
 BLANKS = " \t\r\x0b\x0c"
+# executable and initialdir's spellings, set to a value starting with ~
+HOME_LINE = re.compile(
+    rf"([{BLANKS}]*(?:executable|initialdir|initial_dir|iwd|job_iwd)[{BLANKS}]*=[{BLANKS}]*)(~.*?)([{BLANKS}]*)",
+    re.IGNORECASE,
+)
 
 
 def _multiline(value: str) -> bool:
@@ -174,6 +179,19 @@ def _statements(text: str) -> list[str]:
     return statements
 
 
+def expand_home(text: str) -> str:
+    """The text with a leading ~ in executable and initialdir expanded for the
+    server's user, who the jobs run as. condor_submit takes ~ literally. A line
+    that continues the statement before it is left alone."""
+    lines = text.split("\n")
+    continued = False
+    for i, line in enumerate(lines):
+        if not continued and (match := HOME_LINE.fullmatch(line)):
+            lines[i] = match[1] + os.path.expanduser(match[2]) + match[3]
+        continued = line.strip(BLANKS).endswith("\\")
+    return "\n".join(lines)
+
+
 def runs_commands(text: str) -> str | None:
     """Why the text is refused, or None. include lines and queue ... | statements
     make condor_submit read files or run commands as the server's user. Runs
@@ -217,23 +235,6 @@ def load(submit_text: str | None, submit_file: str | None) -> tuple[str, Path | 
         return path.read_text(), path.parent
     except OSError as exc:
         raise ToolError(f"Could not read submit file {path}: {exc.strerror or exc}.") from exc
-
-
-def prepare(sub: htcondor.Submit, default_dir: Path) -> Path:
-    """Pin down where the job runs from, the way condor_submit would if run in
-    default_dir: initialdir defaults to it, a relative initialdir is taken
-    against it, and so is a relative executable (not against initialdir), since
-    the bindings would otherwise take it against the server's own cwd."""
-    base = Path(os.path.expanduser(sub.get("initialdir") or "."))
-    if not base.is_absolute():
-        base = default_dir / base
-    if "$(" not in str(base) and not base.is_dir():  # a macro path is checked by the dry run
-        raise ToolError(f"initialdir {base} does not exist.")
-    sub["initialdir"] = str(base)
-    executable = os.path.expanduser(sub.get("executable") or "")
-    if executable and "$(" not in executable and not os.path.isabs(executable):
-        sub["executable"] = str(default_dir / executable)
-    return base
 
 
 def dry_run(text: str, cwd: Path | None = None) -> tuple[list[classad.ClassAd], list[str]]:

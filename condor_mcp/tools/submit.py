@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from condor_mcp import classads, pool, submit, worker
-from condor_mcp.app import READ_ONLY, WRITE, mcp, no_slots
+from condor_mcp.app import MAX_ROWS, READ_ONLY, WRITE, mcp, no_slots
 from condor_mcp.classads import get
 from condor_mcp.pool import CONDOR_ERRORS, log
 from condor_mcp.worker import NoAnswer
@@ -148,59 +148,69 @@ def submit_job(
     and go to the first schedd in CONDOR_MCP_SCHEDDS, or the local one if unset.
     The description first goes through condor_submit's dry run and is refused
     if that reports an error. With dry_run=True nothing is queued and the
-    generated job ads come back instead, one row per job. include lines, a
+    generated job ads come back instead, one row per job for the first 50. include lines, a
     second queue statement, and queue statements with a | or a macro are
     refused. Returns the cluster id, the number of jobs, and one list_jobs row
-    per job; follow a job with job_details."""
+    for each of the first 50 jobs; follow a job with job_details."""
     log.info("submit_job file=%s dry_run=%s text=%s", submit_file, dry_run, submit_text is not None)
     text, file_dir = submit.load(submit_text, submit_file)
     if reason := submit.runs_commands(text):
         raise ToolError(f"Refusing to submit: {reason}")
     if problem := submit.parse(text):
         raise ToolError(problem)
-    description = htcondor.Submit(text)
+    text = submit.expand_home(text)
     if file_dir is None:
         try:
             pool.settings.workdir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ToolError(f"Could not create the work directory {pool.settings.workdir}: {exc}") from exc
-    default_dir = file_dir or pool.settings.workdir
-    base = submit.prepare(description, default_dir)
-    # The original text still has a relative initialdir, so run from where condor_submit would.
-    ads, warnings = submit.dry_run(text, cwd=default_dir)
+    # Both the dry run and the submit run from here, so relative paths resolve the same way
+    cwd = file_dir or pool.settings.workdir
+    ads, warnings = submit.dry_run(text, cwd=cwd)
     errors = [m for m in warnings if m.startswith("ERROR")]
     if errors or not ads:
         reported = " ".join(errors or warnings) or "no job ads"
         raise ToolError(f"Refusing to submit, condor_submit reported: {reported}")
+    submit_dir = get(ads[0], "Iwd")
     if dry_run:
-        rows = [submit.dry_run_row(ad) for ad in submit.complete_ads(ads)]
-        log.info("  -> dry run, %d jobs", len(rows))
-        return {"dry_run": True, "jobs": len(rows), "submit_dir": str(base), "job_ads": rows, "warnings": warnings}
+        rows = [submit.dry_run_row(ad) for ad in submit.complete_ads(ads[:MAX_ROWS])]
+        log.info("  -> dry run, %d jobs", len(ads))
+        return {
+            "dry_run": True,
+            "jobs": len(ads),
+            "submit_dir": submit_dir,
+            "job_ads": rows,
+            "truncated": len(ads) > len(rows),
+            "warnings": warnings,
+        }
 
     name, schedd = next(pool.schedds())
     try:
-        # As text plus what prepare() pinned: a Submit object cannot be sent to the process
-        # that makes the call, and str(description) loses an inline queue item list
-        pinned = {key: description[key] for key in ("initialdir", "executable") if key in description}
-        result = pool.call(worker.schedd_submit, schedd, text, pinned)
+        result = pool.call(worker.schedd_submit, schedd, text, str(cwd))
     except NoAnswer as exc:
         raise ToolError(
             f"The schedd ({name}) did not answer the submit: {exc}. The jobs may or may not "
             "have been queued; check with list_jobs before submitting again."
         ) from exc
+    except OSError as exc:  # the worker could not chdir there; nothing was submitted
+        raise ToolError(f"Could not submit from {cwd}: {exc}. Nothing was queued.") from exc
     except (htcondor.HTCondorException, RuntimeError, ValueError) as exc:
         raise ToolError(f"The schedd ({name}) refused the submit: {exc}") from exc
     cluster = result.cluster()
     try:
-        queued = pool.call(worker.schedd_query, schedd, f"ClusterId == {cluster}", classads.JOB_LIST_PROJECTION, -1)
+        # A new cluster's jobs are numbered from 0, so this reads only the rows returned
+        first = f"ClusterId == {cluster} && ProcId < {MAX_ROWS}"
+        queued = pool.call(worker.schedd_query, schedd, first, classads.JOB_LIST_PROJECTION, -1)
     except CONDOR_ERRORS as exc:
         raise ToolError(f"Submitted cluster {cluster} but could not read it back: {exc}") from exc
     queued.sort(key=lambda ad: get(ad, "ProcId", 0))
     out: dict[str, Any] = {
         "cluster_id": cluster,
         "jobs": result.num_procs(),
-        "submit_dir": str(base),
+        "submit_dir": submit_dir,
         "job_list": [classads.compact_job(ad) for ad in queued],
+        # Not num_procs > len(queued): jobs that already left the queue were not cut
+        "truncated": result.num_procs() > MAX_ROWS,
         "warnings": warnings,
     }
     pool.tag_schedd(out, name)

@@ -105,9 +105,10 @@ def largest(sized: list[classad.ClassAd]) -> dict[str, int]:
 
 def free_now(slot: classad.ClassAd) -> bool:
     """Whether the slot has resources no job holds: an unclaimed static slot, or the
-    leftovers of an unclaimed partitionable slot. A claimed partitionable slot's leftovers
+    leftovers of an unclaimed partitionable slot. A Backfill slot counts too, since its
+    backfill work is evicted to start a real job. A claimed partitionable slot's leftovers
     belong to the schedd that claimed them."""
-    return get(slot, "State") == "Unclaimed"
+    return get(slot, "State") in ("Unclaimed", "Backfill")
 
 
 def _with_requirements(job: classad.ClassAd, expr: classad.ExprTree) -> classad.ClassAd:
@@ -238,6 +239,11 @@ def universe_reasons(job: classad.ClassAd, schedd: classad.ClassAd | None) -> li
             f"The schedd's START_{kind.upper()}_UNIVERSE policy ({schedd.lookup(policy)}) is false now, so "
             f"it starts no {kind}-universe jobs until that changes."
         )
+    elif allowed is not True:  # undefined, such as an attribute missing from the ad
+        out.append(
+            f"The schedd's START_{kind.upper()}_UNIVERSE policy ({schedd.lookup(policy)}) could not be "
+            f"evaluated from its ad, so whether it lets more {kind}-universe jobs start now is unknown."
+        )
     elif cap is not None:
         out.append(
             f"The schedd's START_{kind.upper()}_UNIVERSE policy allows more now; the owner may be at its cap "
@@ -327,7 +333,7 @@ def reasons(
             f"{'machine' if machines == 1 else 'machines'}, but with too few "
             f"{' and '.join(stranded['short_of'])} left to go with them."
         )
-    if schedd and "MaxJobsRunning" in schedd.get("note", ""):
+    if schedd and schedd.get("at_cap"):
         out.append(
             f"The job's schedd {schedd['name']} is at its cap of {schedd['max_running']} running "
             "jobs, so none of its jobs start until running ones end."

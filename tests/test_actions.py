@@ -10,7 +10,7 @@ import anyio
 import pytest
 from fastmcp.exceptions import ToolError
 
-from conftest import call
+from conftest import TAG, call
 
 ME = getpass.getuser()
 
@@ -109,6 +109,58 @@ async def test_act_refuses_another_users_job(fresh_job, monkeypatch):
         await call("remove_job", cluster_id=fresh_job, all_procs=True, reason="not mine")
     job = await call("job_details", cluster_id=fresh_job)
     assert job["status"] in ("idle", "running") and "hold" not in job
+
+
+@pytest.mark.parametrize(("changed", "says"), [(1, "1 job"), (0, "0 jobs")])
+async def test_act_reports_the_change_when_the_read_back_fails(monkeypatch, changed, says):
+    """The hold went through, so a failed query afterwards is a warning, not an error.
+    The warning gives the schedd's count, so a hold that changed nothing does not read as done."""
+    import classad2 as classad
+
+    from condor_mcp import pool
+
+    job = classad.ClassAd({"ClusterId": 7, "ProcId": 0, "Owner": pool.settings.user, "JobStatus": 1})
+    answers = iter([[job]])
+
+    def query_schedd(*args, **kw):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise ToolError("Could not reach the schedd (local)") from None
+
+    monkeypatch.setattr(pool, "query_schedd", query_schedd)
+    monkeypatch.setattr(pool, "call", lambda fn, *args: classad.ClassAd({"TotalSuccess": changed}))
+    out = await call("hold_job", cluster_id=7, proc_id=0, reason="test")
+    assert out["changed"] == changed
+    assert out["jobs"] == [{"job_id": "7.0", "status_before": "idle"}]
+    (warning,) = out["warnings"]
+    assert warning.startswith(f"The schedd reported {says} changed, but the jobs could not be read back")
+    assert "Could not reach" in warning
+
+
+async def test_a_large_cluster_returns_50_rows_with_full_counts():
+    """A job array's rows stop at 50 in submit_job, hold_reasons and hold_job; the counts
+    still cover every job. The jobs are queued on hold, so none of them runs."""
+    import htcondor2 as htcondor
+
+    text = f"executable = /bin/sleep\narguments = 600\nhold = true\nrequest_memory = 64MB\n+{TAG} = true\nqueue 60\n"
+    out = await call("submit_job", submit_text=text)
+    cluster = out["cluster_id"]
+    try:
+        assert (out["jobs"], len(out["job_list"]), out["truncated"]) == (60, 50, True)
+        held = await call("hold_reasons")
+        assert len(held["held_jobs"]) == 50 and held["truncated"]
+        by_code = {c["code"]: c["count"] for c in held["by_code"]}
+        assert held["count"] >= 60 and by_code[15] >= 60  # code 15: submitted on hold
+        # Held at submit (code 15), so a hold by the user holds them again, as code 1
+        first = await call("hold_job", cluster_id=cluster, reason="test")
+        assert first["changed"] == 60 and first["counts_after"] == {"held": 60}
+        again = await call("hold_job", cluster_id=cluster, reason="test")
+        assert again["changed"] == 0 and len(again["jobs"]) == 50 and again["truncated"]
+        assert again["counts_after"] == {"held": 60}
+        assert again["note"].endswith(", and 10 more.")
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
 
 
 @pytest.mark.parametrize("args", [{"reason": ""}, {}, {"proc_id": -1, "reason": "x"}])

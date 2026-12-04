@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import classad2 as classad
@@ -25,6 +26,22 @@ DESTRUCTIVE = {**ACT, "destructiveHint": True}
 
 OwnerField = Field(description="Whose jobs: 'me' for the user this server runs as, 'all' for everyone, or a username.")
 ClusterField = Field(ge=1, description="Cluster number, the part before the dot in 123.0")
+
+
+# The most rows a tool returns for a list the caller cannot shorten, such as every job of
+# a cluster; one job array can hold thousands. Counts beside the rows still cover them all.
+MAX_ROWS = 50
+
+
+def job_rows(found: pool.Ads, to_row: Callable[[classad.ClassAd], dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per (schedd, job ad), with the site attributes and, with several schedds, the schedd."""
+    rows = []
+    for schedd, ad in found:
+        row = to_row(ad)
+        if pool.settings.job_attrs:
+            row["site"] = classads.site_attrs(ad, pool.settings.job_attrs)
+        rows.append(pool.tag_schedd(row, schedd))
+    return rows
 
 
 def job_projection(base: list[str]) -> list[str]:

@@ -1,5 +1,4 @@
-"""The submit tools against the live pool. Only the submitted_job fixture queues
-anything, and it removes what it queued."""
+"""The submit tools against the live pool. Every test that queues jobs removes them."""
 
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ import htcondor2 as htcondor
 import pytest
 from fastmcp.exceptions import ToolError
 
+from condor_mcp import pool, submit, worker
 from conftest import TAG, WORKDIR, call
 
 ME = getpass.getuser()
@@ -208,6 +208,25 @@ async def test_submit_dry_run_of_file_with_relative_initialdir(tmp_path):
     assert row["command"] == str(script)
 
 
+async def test_submit_dry_run_expands_home(tmp_path, monkeypatch):
+    """condor_submit takes ~ literally, so submit_job expands it in executable and initialdir."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "run").mkdir()
+    script = tmp_path / "run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    text = f"Initial_Dir = ~/run\nexecutable = ~/run.sh\n+{TAG} = true\nqueue 1\n"
+    out = await call("submit_job", submit_text=text, dry_run=True)
+    assert out["submit_dir"] == str(tmp_path / "run") and out["warnings"] == []
+    assert out["job_ads"][0]["command"] == str(script)
+
+
+def test_expand_home_leaves_continued_lines(monkeypatch):
+    monkeypatch.setenv("HOME", "/h")
+    text = "arguments = a \\\nexecutable = ~/x\n  IWD=~ \r\n"
+    assert submit.expand_home(text) == "arguments = a \\\nexecutable = ~/x\n  IWD=/h \r\n"
+
+
 async def test_submit_dry_run_of_file_with_macro_initialdir(tmp_path):
     for n in (0, 1):
         (tmp_path / f"run_{n}").mkdir()
@@ -236,8 +255,8 @@ async def test_submit_job_queues_it(submitted_job):
 
 
 async def test_submit_job_queues_inline_item_list(tmp_path):
-    """The items of a queue ... from ( list reach the schedd, and so does the executable
-    pinned against the file's directory."""
+    """The items of a queue ... from ( list reach the schedd, and the relative
+    executable is taken against the file's directory."""
     script = tmp_path / "run.sh"
     script.write_text("#!/bin/sh\nsleep 600\n")
     script.chmod(0o755)
@@ -260,13 +279,85 @@ async def test_submit_job_queues_inline_item_list(tmp_path):
         htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
 
 
+async def queued_ads(sub: Path) -> tuple[dict, list]:
+    """Submit the file, then return the result and the queued jobs' ads, removing them."""
+    out = await call("submit_job", submit_file=str(sub))
+    cluster = out["cluster_id"]
+    try:
+        ads = htcondor.Schedd().query(f"ClusterId == {cluster}", projection=["ProcId", "Cmd", "Args", "Iwd"])
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {cluster}")
+    return out, sorted(ads, key=lambda ad: ad["ProcId"])
+
+
+async def test_submit_job_honours_initial_dir_spelling(tmp_path):
+    """initial_dir is one of initialdir's other spellings; the job runs there, and the
+    relative executable is still taken against the file's directory."""
+    (tmp_path / "other").mkdir()
+    script = tmp_path / "run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    sub = tmp_path / "job.sub"
+    sub.write_text(f"initial_dir = other\nexecutable = run.sh\nhold = true\n+{TAG} = true\nqueue 1\n")
+    out, ads = await queued_ads(sub)
+    assert out["submit_dir"] == str(tmp_path / "other")
+    assert [(ad["Iwd"], ad["Cmd"]) for ad in ads] == [(str(tmp_path / "other"), str(script))]
+
+
+async def test_submit_job_queues_from_relative_item_file(tmp_path):
+    (tmp_path / "items.txt").write_text("a\nb\n")
+    sub = tmp_path / "job.sub"
+    sub.write_text(
+        f"executable = /bin/sleep\narguments = $(item)\nhold = true\n+{TAG} = true\nqueue item from items.txt\n"
+    )
+    out, ads = await queued_ads(sub)
+    assert out["jobs"] == 2
+    assert [ad["Args"] for ad in ads] == ["a", "b"]
+
+
+async def test_submit_job_not_truncated_when_jobs_left_the_queue(tmp_path, monkeypatch):
+    """A job that leaves the queue before the read-back is missing from job_list, but
+    the list was not cut at MAX_ROWS."""
+    real_call = pool.call
+
+    def drop_one(fn, *args):
+        out = real_call(fn, *args)
+        return out[:-1] if fn is worker.schedd_query else out
+
+    monkeypatch.setattr(pool, "call", drop_one)
+    out = await call("submit_job", submit_text=f"executable = /bin/sleep\nhold = true\n+{TAG} = true\nqueue 2\n")
+    try:
+        assert out["jobs"] == 2 and len(out["job_list"]) == 1 and out["truncated"] is False
+    finally:
+        htcondor.Schedd().act(htcondor.JobAction.Remove, f"ClusterId == {out['cluster_id']}")
+
+
+async def test_submit_job_reports_missing_submit_dir(tmp_path, monkeypatch):
+    """The directory is gone between the dry run and the submit: a ToolError, not a raw OSError."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    sub = run_dir / "job.sub"
+    sub.write_text(f"executable = /bin/sleep\nhold = true\n+{TAG} = true\nqueue 1\n")
+    real_dry_run = submit.dry_run
+
+    def dry_run_then_remove(text, cwd):
+        out = real_dry_run(text, cwd=cwd)
+        sub.unlink()
+        run_dir.rmdir()
+        return out
+
+    monkeypatch.setattr(submit, "dry_run", dry_run_then_remove)
+    with pytest.raises(ToolError, match=f"Could not submit from {run_dir}.*Nothing was queued"):
+        await call("submit_job", submit_file=str(sub))
+
+
 async def test_submit_refuses_missing_executable():
     with pytest.raises(ToolError, match="Refusing to submit.*Can't access executable"):
         await call("submit_job", submit_text=f"executable = /nonexistent/x\n+{TAG} = true\nqueue 1\n")
 
 
 async def test_submit_refuses_missing_initialdir():
-    with pytest.raises(ToolError, match="initialdir /nonexistent/d does not exist"):
+    with pytest.raises(ToolError, match="Refusing to submit.*No such directory: /nonexistent/d"):
         await call("submit_job", submit_text="executable = /bin/sleep\ninitialdir = /nonexistent/d\nqueue 1\n")
 
 

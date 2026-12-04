@@ -10,7 +10,7 @@ import classad2 as classad
 import htcondor2 as htcondor
 import pytest
 
-from condor_mcp import diagnose
+from condor_mcp import classads, diagnose
 from conftest import TAG, call, fake_priorities
 
 pytestmark = pytest.mark.anyio
@@ -246,6 +246,9 @@ def test_universe_reasons():
     assert "cap of 200 running scheduler-universe jobs" in dagman[-1]
     closed = diagnose.universe_reasons(job(7), _schedd_ad(start="TotalSchedulerJobsRunning < 3"))
     assert "START_SCHEDULER_UNIVERSE policy (TotalSchedulerJobsRunning < 3) is false now" in closed[-1]
+    unknown = diagnose.universe_reasons(job(7), _schedd_ad(start="TotalSchedulerJobsRunning < 500 && SiteAllows"))
+    assert "(TotalSchedulerJobsRunning < 500 && SiteAllows) could not be evaluated" in unknown[-1]
+    assert not any("allows more now" in line for line in unknown)
     assert "could not be read" in diagnose.universe_reasons(job(12), None)[-1]
     grid = diagnose.universe_reasons(job(9, GridResource="batch slurm"), None)
     assert "remote system batch slurm" in grid[0] and "no GridJobStatus" in grid[1]
@@ -296,6 +299,12 @@ def test_free_now_and_users_ahead():
     assert "2 users with idle jobs and a better fair-share priority may take them first" in ahead[0]
 
 
+def test_backfill_slot_is_free_now():
+    """Backfill work is evicted to start a real job, so the slot could start it now."""
+    matched = diagnose.match(gpu_job(), [slot("gpu1", 8, 16000, gpus=1, state="Backfill")])
+    assert (matched["accept_the_job"], matched["free_now"]) == (1, 1)
+
+
 def test_busy_static_slot_and_rank():
     busy = slot("cpu1", 8, 16000, gpus=1, partitionable=False, state="Claimed")
     matched = diagnose.match(gpu_job(), [busy])
@@ -319,13 +328,9 @@ def test_no_clause_rules_out_every_slot():
 
 def test_schedd_limits():
     matched = diagnose.match(gpu_job(), [slot("gpu1", 8, 16000, gpus=1)])
-    capped = {
-        "name": "s1",
-        "max_running": 10,
-        "note": "At its MaxJobsRunning cap: ...",
-        "load": "overloaded",
-        "duty_cycle": 0.97,
-    }
-    reasons = diagnose.reasons(matched, schedd=capped)
+    ad = {"TotalRunningJobs": 10, "MaxJobsRunning": 10, "RecentDaemonCoreDutyCycle": 0.97}
+    reasons = diagnose.reasons(matched, schedd=classads.schedd_health("s1", classad.ClassAd(ad)))
     assert "s1 is at its cap of 10 running jobs" in reasons[1]
     assert "s1 is overloaded (duty cycle 0.97)" in reasons[2]
+    below = classads.schedd_health("s1", classad.ClassAd({**ad, "TotalRunningJobs": 9}))
+    assert not any("cap" in line for line in diagnose.reasons(matched, schedd=below))
