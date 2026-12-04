@@ -76,7 +76,7 @@ JOB_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "Iwd",
     "QDate", "JobStartDate", "CompletionDate", "RemoteHost",
-    "RequestCpus", "RequestMemory", "RequestDisk", "RequestGPUs", "TransferInputSizeMB",
+    "RequestCpus", "RequestMemory", "RequestDisk", "RequestGPUs",
     "MemoryUsage", "RemoteWallClockTime", "NumJobStarts",
     "HoldReason", "HoldReasonCode", "HoldReasonSubCode", "ReleaseReason",
     "ExitCode", "ExitBySignal", "ExitSignal", "LastRemoteHost", "RemoveReason", "LastHoldReason",
@@ -87,7 +87,7 @@ JOB_PROJECTION = [
 JOB_LIST_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "QDate", "RemoteHost",
-    "HoldReasonCode", "HoldReason",
+    "HoldReasonCode",
 ]
 
 HELD_PROJECTION = [
@@ -101,7 +101,8 @@ HISTORY_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "QDate", "LastRemoteHost",
     "RemoteWallClockTime", "NumJobStarts",
-    "RequestMemory", "MemoryUsage", "ResidentSetSize", "RequestDisk", "DiskUsage",
+    # The schedd adds ResidentSetSize, which MemoryUsage is computed from
+    "RequestMemory", "MemoryUsage", "RequestDisk", "DiskUsage",
     "ExitCode", "ExitBySignal", "ExitSignal", "RemoveReason", "LastHoldReason",
 ]
 
@@ -119,7 +120,7 @@ SLOT_PROJECTION = [
     "TotalSlotCpus", "TotalSlotMemory", "TotalSlotGPUs",
     "GPUs_DeviceName", "CUDADeviceName", "RemoteOwner", "LoadAvg",
     "EnteredCurrentActivity",
-    "TotalSlotDisk", "Arch", "OpSys",
+    "TotalSlotDisk",
 ]
 # fmt: on
 

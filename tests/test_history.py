@@ -26,6 +26,7 @@ async def test_job_history_completed(finished_job):
     assert row["ran_on"] and row["submitted_at"] and row["finished_at"]
     assert row["starts"] == 1
     assert row["memory_mb"]["requested"] == 64
+    assert row["memory_mb"]["used"] is not None  # MemoryUsage evaluates in the history
     assert "remove_reason" not in row
 
 
