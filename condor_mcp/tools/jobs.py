@@ -104,7 +104,7 @@ def hold_reasons(owner: Annotated[str, OwnerField] = "me") -> dict[str, Any]:
         "owner": name or "all",
         "count": len(found),
         "by_code": [
-            {"code": code, "count": n, "meaning": classads.HOLD_CODES.get(code, "see the HTCondor manual")}
+            {"code": code, "count": n, "meaning": classads.hold_meaning(code)}
             for code, n in sorted(tally.items(), key=lambda kv: -kv[1])
         ],
         "held_jobs": rows,

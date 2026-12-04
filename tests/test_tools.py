@@ -139,6 +139,18 @@ async def test_hold_reasons(live_jobs):
     assert "note" not in out
 
 
+async def test_hold_reasons_explains_an_unknown_code_once(monkeypatch):
+    """The tally and the rows give a code missing from HOLD_CODES the same meaning."""
+    import classad2 as classad
+
+    from condor_mcp import pool
+
+    job = classad.ClassAd({"ClusterId": 9, "ProcId": 0, "Owner": ME, "HoldReasonCode": 999, "HoldReason": "?"})
+    monkeypatch.setattr(pool, "query_jobs", lambda constraint, projection: ([("local", job)], {}))
+    out = await call("hold_reasons")
+    assert out["by_code"][0]["meaning"] == out["held_jobs"][0]["meaning"] == "see HoldReasonCode in the HTCondor manual"
+
+
 async def test_hold_reasons_empty():
     out = await call("hold_reasons", owner=NOBODY)
     assert out["count"] == 0 and out["held_jobs"] == [] and out["by_code"] == []

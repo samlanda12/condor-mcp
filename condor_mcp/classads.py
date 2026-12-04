@@ -196,13 +196,18 @@ def site_attrs(ad: classad.ClassAd, attrs: Iterable[str]) -> dict[str, Any]:
     return {attr: get(ad, attr) for attr in attrs}
 
 
+def hold_meaning(code: Any) -> str:
+    """A hold code in plain language, from HOLD_CODES."""
+    return HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual")
+
+
 def hold_info(ad: classad.ClassAd) -> dict[str, Any]:
     code = get(ad, "HoldReasonCode")
     return {
         "reason": get(ad, "HoldReason"),
         "code": code,
         "subcode": get(ad, "HoldReasonSubCode"),
-        "meaning": HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual"),
+        "meaning": hold_meaning(code),
     }
 
 
@@ -286,7 +291,7 @@ def compact_job(ad: classad.ClassAd) -> dict[str, Any]:
     if status_code == JobStatus.HELD:
         code = get(ad, "HoldReasonCode")
         row["hold_code"] = code
-        row["hold_meaning"] = HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual")
+        row["hold_meaning"] = hold_meaning(code)
     return row
 
 
