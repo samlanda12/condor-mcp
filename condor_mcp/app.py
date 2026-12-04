@@ -26,6 +26,7 @@ DESTRUCTIVE = {**ACT, "destructiveHint": True}
 
 OwnerField = Field(description="Whose jobs: 'me' for the user this server runs as, 'all' for everyone, or a username.")
 ClusterField = Field(ge=1, description="Cluster number, the part before the dot in 123.0")
+ProcIdField = Field(ge=0, description="Process number within the cluster, the part after the dot")
 
 
 # The most rows a tool returns for a list the caller cannot shorten, such as every job of

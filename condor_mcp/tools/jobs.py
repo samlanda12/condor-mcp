@@ -13,7 +13,17 @@ from htcondor2 import JobStatus
 from pydantic import Field
 
 from condor_mcp import classads, pool
-from condor_mcp.app import MAX_ROWS, READ_ONLY, ClusterField, OwnerField, job_projection, job_rows, mcp, require_job
+from condor_mcp.app import (
+    MAX_ROWS,
+    READ_ONLY,
+    ClusterField,
+    OwnerField,
+    ProcIdField,
+    job_projection,
+    job_rows,
+    mcp,
+    require_job,
+)
 from condor_mcp.classads import get
 from condor_mcp.pool import log
 
@@ -23,7 +33,7 @@ JobStatusName = Literal["idle", "running", "held", "completed", "removed", "susp
 @mcp.tool(annotations=READ_ONLY, tags={"jobs", "read-only"})
 def job_details(
     cluster_id: Annotated[int, ClusterField],
-    proc_id: Annotated[int, Field(ge=0, description="Process number within the cluster, the part after the dot")] = 0,
+    proc_id: Annotated[int, ProcIdField] = 0,
 ) -> dict[str, Any]:
     """Describe one HTCondor job, queued or finished: status, where it is running or
     ran, resources requested vs used, input and output file locations, the hold
@@ -204,7 +214,7 @@ def _pending_output_note(ad: classad.ClassAd, which: str, in_queue: bool) -> str
 @mcp.tool(annotations=READ_ONLY, tags={"jobs", "read-only"})
 def job_output(
     cluster_id: Annotated[int, ClusterField],
-    proc_id: Annotated[int, Field(ge=0, description="Process number within the cluster, the part after the dot")] = 0,
+    proc_id: Annotated[int, ProcIdField] = 0,
     which: Annotated[
         OutputKind,
         Field(

@@ -289,6 +289,14 @@ def find_job(cluster_id: int, proc_id: int, projection: list[str]) -> FoundJob |
     return found[0] if found else None
 
 
+def collector_unreachable(exc: Exception) -> ToolError:
+    """The error for a collector query that failed or got no answer."""
+    return ToolError(
+        f"Could not reach the collector ({settings.collector or 'from HTCondor config'}): "
+        f"{exc}. Is the pool up? Check with `condor_status`, and CONDOR_MCP_COLLECTOR if set."
+    )
+
+
 def query_slots(projection: list[str], constraint: str | None = None) -> list[classad.ClassAd]:
     """Startd ads from the collector, filtered by the configured slot constraint."""
     expr = settings.slot_constraint
@@ -297,10 +305,7 @@ def query_slots(projection: list[str], constraint: str | None = None) -> list[cl
     try:
         return call(worker.collector_query, settings.collector, htcondor.AdType.Startd, expr, projection)
     except CONDOR_ERRORS as exc:
-        raise ToolError(
-            f"Could not reach the collector ({settings.collector or 'from HTCondor config'}): "
-            f"{exc}. Is the pool up? Check with `condor_status`, and CONDOR_MCP_COLLECTOR if set."
-        ) from exc
+        raise collector_unreachable(exc) from exc
 
 
 SCHEDD_PROJECTION = [
@@ -356,10 +361,7 @@ def query_submitters() -> list[classad.ClassAd]:
             ["Name", "IdleJobs", "RunningJobs", "HeldJobs"],
         )
     except CONDOR_ERRORS as exc:
-        raise ToolError(
-            f"Could not reach the collector ({settings.collector or 'from HTCondor config'}): "
-            f"{exc}. Is the pool up? Check with `condor_status`, and CONDOR_MCP_COLLECTOR if set."
-        ) from exc
+        raise collector_unreachable(exc) from exc
 
 
 def locate_negotiator() -> classad.ClassAd | None:
