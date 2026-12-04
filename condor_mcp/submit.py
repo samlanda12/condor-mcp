@@ -28,6 +28,11 @@ ITEM = "$(item)"
 COMMAND = re.compile(r"\+?[A-Za-z_][A-Za-z0-9_.]*")
 # All HTCondor trims from a line. str.strip() also trims \x1c-\x1f, \x85, \xa0 and Unicode spaces.
 BLANKS = " \t\r\x0b\x0c"
+# executable and initialdir's spellings, set to a value starting with ~
+HOME_LINE = re.compile(
+    rf"([{BLANKS}]*(?:executable|initialdir|initial_dir|iwd|job_iwd)[{BLANKS}]*=[{BLANKS}]*)(~.*?)([{BLANKS}]*)",
+    re.IGNORECASE,
+)
 
 
 def _multiline(value: str) -> bool:
@@ -172,6 +177,19 @@ def _statements(text: str) -> list[str]:
     if current is not None:
         statements.append(current)
     return statements
+
+
+def expand_home(text: str) -> str:
+    """The text with a leading ~ in executable and initialdir expanded for the
+    server's user, who the jobs run as. condor_submit takes ~ literally. A line
+    that continues the statement before it is left alone."""
+    lines = text.split("\n")
+    continued = False
+    for i, line in enumerate(lines):
+        if not continued and (match := HOME_LINE.fullmatch(line)):
+            lines[i] = match[1] + os.path.expanduser(match[2]) + match[3]
+        continued = line.strip(BLANKS).endswith("\\")
+    return "\n".join(lines)
 
 
 def runs_commands(text: str) -> str | None:

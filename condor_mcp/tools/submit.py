@@ -158,6 +158,7 @@ def submit_job(
         raise ToolError(f"Refusing to submit: {reason}")
     if problem := submit.parse(text):
         raise ToolError(problem)
+    text = submit.expand_home(text)
     if file_dir is None:
         try:
             pool.settings.workdir.mkdir(parents=True, exist_ok=True)

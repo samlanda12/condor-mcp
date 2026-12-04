@@ -208,6 +208,25 @@ async def test_submit_dry_run_of_file_with_relative_initialdir(tmp_path):
     assert row["command"] == str(script)
 
 
+async def test_submit_dry_run_expands_home(tmp_path, monkeypatch):
+    """condor_submit takes ~ literally, so submit_job expands it in executable and initialdir."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "run").mkdir()
+    script = tmp_path / "run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    text = f"Initial_Dir = ~/run\nexecutable = ~/run.sh\n+{TAG} = true\nqueue 1\n"
+    out = await call("submit_job", submit_text=text, dry_run=True)
+    assert out["submit_dir"] == str(tmp_path / "run") and out["warnings"] == []
+    assert out["job_ads"][0]["command"] == str(script)
+
+
+def test_expand_home_leaves_continued_lines(monkeypatch):
+    monkeypatch.setenv("HOME", "/h")
+    text = "arguments = a \\\nexecutable = ~/x\n  IWD=~ \r\n"
+    assert submit.expand_home(text) == "arguments = a \\\nexecutable = ~/x\n  IWD=/h \r\n"
+
+
 async def test_submit_dry_run_of_file_with_macro_initialdir(tmp_path):
     for n in (0, 1):
         (tmp_path / f"run_{n}").mkdir()
