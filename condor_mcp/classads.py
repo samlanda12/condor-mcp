@@ -76,7 +76,7 @@ JOB_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "Iwd",
     "QDate", "JobStartDate", "CompletionDate", "RemoteHost",
-    "RequestCpus", "RequestMemory", "RequestDisk", "RequestGPUs", "TransferInputSizeMB",
+    "RequestCpus", "RequestMemory", "RequestDisk", "RequestGPUs",
     "MemoryUsage", "RemoteWallClockTime", "NumJobStarts",
     "HoldReason", "HoldReasonCode", "HoldReasonSubCode", "ReleaseReason",
     "ExitCode", "ExitBySignal", "ExitSignal", "LastRemoteHost", "RemoveReason", "LastHoldReason",
@@ -87,7 +87,7 @@ JOB_PROJECTION = [
 JOB_LIST_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "QDate", "RemoteHost",
-    "HoldReasonCode", "HoldReason",
+    "HoldReasonCode",
 ]
 
 HELD_PROJECTION = [
@@ -101,7 +101,8 @@ HISTORY_PROJECTION = [
     "ClusterId", "ProcId", "Owner", "JobStatus", "EnteredCurrentStatus",
     "Cmd", "Args", "Arguments", "QDate", "LastRemoteHost",
     "RemoteWallClockTime", "NumJobStarts",
-    "RequestMemory", "MemoryUsage", "ResidentSetSize", "RequestDisk", "DiskUsage",
+    # The schedd adds ResidentSetSize, which MemoryUsage is computed from
+    "RequestMemory", "MemoryUsage", "RequestDisk", "DiskUsage",
     "ExitCode", "ExitBySignal", "ExitSignal", "RemoveReason", "LastHoldReason",
 ]
 
@@ -119,7 +120,7 @@ SLOT_PROJECTION = [
     "TotalSlotCpus", "TotalSlotMemory", "TotalSlotGPUs",
     "GPUs_DeviceName", "CUDADeviceName", "RemoteOwner", "LoadAvg",
     "EnteredCurrentActivity",
-    "TotalSlotDisk", "Arch", "OpSys",
+    "TotalSlotDisk",
 ]
 # fmt: on
 
@@ -196,13 +197,18 @@ def site_attrs(ad: classad.ClassAd, attrs: Iterable[str]) -> dict[str, Any]:
     return {attr: get(ad, attr) for attr in attrs}
 
 
+def hold_meaning(code: Any) -> str:
+    """A hold code in plain language, from HOLD_CODES."""
+    return HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual")
+
+
 def hold_info(ad: classad.ClassAd) -> dict[str, Any]:
     code = get(ad, "HoldReasonCode")
     return {
         "reason": get(ad, "HoldReason"),
         "code": code,
         "subcode": get(ad, "HoldReasonSubCode"),
-        "meaning": HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual"),
+        "meaning": hold_meaning(code),
     }
 
 
@@ -286,7 +292,7 @@ def compact_job(ad: classad.ClassAd) -> dict[str, Any]:
     if status_code == JobStatus.HELD:
         code = get(ad, "HoldReasonCode")
         row["hold_code"] = code
-        row["hold_meaning"] = HOLD_CODES.get(code, "see HoldReasonCode in the HTCondor manual")
+        row["hold_meaning"] = hold_meaning(code)
     return row
 
 

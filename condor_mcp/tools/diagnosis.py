@@ -7,12 +7,12 @@ from typing import Annotated, Any
 import classad2 as classad
 from fastmcp.exceptions import ToolError
 from htcondor2 import JobStatus
-from pydantic import Field
 
 from condor_mcp import classads, diagnose, pool
 from condor_mcp.app import (
     READ_ONLY,
     ClusterField,
+    ProcIdField,
     mcp,
     no_slots,
     priority_row,
@@ -43,7 +43,7 @@ def _not_idle(job: classad.ClassAd, in_queue: bool) -> dict[str, Any]:
 @mcp.tool(annotations=READ_ONLY, tags={"jobs", "read-only"})
 def why_idle(
     cluster_id: Annotated[int, ClusterField],
-    proc_id: Annotated[int, Field(ge=0, description="Process number within the cluster, the part after the dot")] = 0,
+    proc_id: Annotated[int, ProcIdField] = 0,
 ) -> dict[str, Any]:
     """Explain why an idle job has not started, as condor_q -better-analyze does. The
     job is matched against every slot the server's slot filter lets through, both at
